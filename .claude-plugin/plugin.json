@@ -1,5 +1,6 @@
 {
   "name": "go-goth",
   "version": "0.1.0",
+  "license": "MIT",
   "description": "Bootstrap di progetti Go web (GoTTH: Go + templ + HTMX + Alpine.js + Tailwind) e API JSON: questionario (/go-goth) o preset con core fisso e domande sul resto, -y per nessuna domanda (/go-goth:standard, /go-goth:minimal, /go-goth:api)."
 }

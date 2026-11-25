@@ -50,3 +50,7 @@ deploy/          Dockerfile, Dockerfile.dockerignore, docker-compose.yml
 ## Requisiti
 
 Go ≥ 1.25 (≥ 1.26 con il logger charm), `curl`, `tar`. Node solo per Tailwind npm, webpack o librerie JS via npm. Docker solo per provare compose.
+
+## Licenza
+
+MIT, vedi [LICENSE](LICENSE).
