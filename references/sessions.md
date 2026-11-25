@@ -61,43 +61,18 @@ Ricorda la DROP corrispondente nel Down/`.down.sql`.
 
 ## 2. Session manager
 
-In `main`, dopo l'apertura del DB:
-```go
-	sm := scs.New()
-	sm.Store = sqlite3store.New(conn) // vedi tabella store
-	sm.Lifetime = 24 * time.Hour
-	sm.Cookie.Secure = os.Getenv("COOKIE_SECURE") == "true" // true in produzione (HTTPS)
-```
-Senza DB, al posto di `sm.Store`:
+Blocco `[sessions]` del `main.go` unico (`templates.md` §3), con la riga `sm.Store` della tabella sopra. Senza DB né Redis, al posto di `sm.Store`:
 ```go
 	// shortcut: sessioni in memoria (memstore), perse al riavvio e non condivise tra istanze; passare a uno store su DB/Redis in produzione.
 ```
-
-Ordine in main: `db.Open` → `scs.New()` + store → `auth.New(sm)` (con login) → `handlers.New(...)` → mux (con `/healthz`, static e route) → middleware.
-Middleware, con CrossOriginProtection sempre più esterno:
-```go
-	handler := http.NewCrossOriginProtection().Handler(sm.LoadAndSave(mux))
-```
-
+`sm.LoadAndSave` avvolge il mux, dentro `CrossOriginProtection` (già nel `main.go` unico).
 Aggiungi `COOKIE_SECURE=false` a `.env.example`.
 
 ---
 
 ## 3. Demo: contatore visite
 
-`Handler` riceve solo ciò che usa: `New(sm)` senza DB, `New(db, sm)` con DB; con login anche `a *auth.Auth` in coda (`New(sm, a)` / `New(db, sm, a)`).
-
-```go
-func (h *Handler) Home(w http.ResponseWriter, r *http.Request) {
-	visits := h.sm.GetInt(r.Context(), "visits") + 1
-	h.sm.Put(r.Context(), "visits", visits)
-	render(w, r, views.Home(visits))
-}
-```
-`web/views/home.templ`: `templ Home(visits int)`, `import "strconv"` e sotto il titolo:
-```templ
-			<p>Visite in questa sessione: { strconv.Itoa(visits) }</p>
-```
+È già nel `handlers.go` e nella `home.templ` unici (`templates.md` §2-§3, righe `[sessions]`): `Home` incrementa `visits` in sessione e la home la mostra.
 
 ---
 
@@ -187,7 +162,7 @@ func (a *Auth) RequireAuth(next http.Handler) http.Handler {
 ```
 
 ### views
-`Layout(title string, loggedIn bool)` con navbar; aggiorna le chiamate (`Home(visits int, loggedIn bool)`). Classi Tailwind puro (verificato); con daisyUI, CSS puro, SCSS o shadcn-templ adatta le classi (tabella sotto).
+`Layout(title string, loggedIn bool)` con navbar, subito dentro `<body>` (la home passa `d.LoggedIn`, `templates.md` §2). Classi Tailwind puro (verificato); con daisyUI, CSS puro, SCSS o shadcn-templ adatta le classi (tabella sotto).
 ```templ
 			<nav class="flex items-center gap-2 border-b bg-white px-8 py-3 shadow-sm">
 				<a href="/" class="mr-auto text-xl font-bold">{{NAME}}</a>
@@ -238,32 +213,22 @@ templ Account(userID string) {
 }
 ```
 Classi per le altre UI:
-| Tailwind puro | daisyUI |
-|---|---|
-| `flex items-center gap-2 border-b bg-white px-8 py-3 shadow-sm` | `navbar bg-base-100 shadow-sm` |
-| `rounded border px-3 py-1 text-sm` | `btn btn-sm` |
-| `rounded bg-blue-600 px-3 py-1 text-sm text-white` | `btn btn-sm btn-primary` |
-| `space-y-4 rounded bg-white p-6 shadow` | `card bg-base-100 shadow card-body gap-4` |
-| `w-full rounded border p-2` | `input w-full` |
-| `rounded bg-red-100 p-2 text-red-800` | `alert alert-error` |
+| Tailwind puro | daisyUI | CSS puro / SCSS (`frontend.md` §1, verificato) |
+|---|---|---|
+| `flex items-center gap-2 border-b bg-white px-8 py-3 shadow-sm` | `navbar bg-base-100 shadow-sm` | `<nav>` senza classe; link nome `class="brand"` |
+| `rounded border px-3 py-1 text-sm` | `btn btn-sm` | `btn btn-secondary` |
+| `rounded bg-blue-600 px-3 py-1 text-sm text-white` | `btn btn-sm btn-primary` | `btn btn-primary` |
+| `space-y-4 rounded bg-white p-6 shadow` | `card bg-base-100 shadow card-body gap-4` | `card` sul `<form>` |
+| `w-full rounded border p-2` | `input w-full` | `input` |
+| `rounded bg-red-100 p-2 text-red-800` | `alert alert-error` | `alert` |
 
-CSS puro e SCSS: classi in `frontend.md` §1 (`nav`, `form.card`, `.input`, `.alert`). shadcn-templ: componenti `button`/`card` (+ `shadcn-templ add input alert`).
+Con CSS puro le altre utility (`mx-auto`, `max-w-*`, `p-8`, `space-y-*`) diventano `class="container"` su `<main>`. `.btn` da solo non ha sfondo: usa sempre `btn-primary` o `btn-secondary`. shadcn-templ: componenti `button`/`card` (+ `shadcn-templ add input alert`).
 
 I form sono POST classici (niente HTMX): redirect 303 dopo il login, 422 con il form ripopolato in caso di errore.
 
 ### internal/handlers/handlers.go
-`Handler` riceve anche `auth *auth.Auth` (`sessions` §3); `render` prende lo status:
+In fondo al `handlers.go` unico (`templates.md` §3; `Handler` ha già `auth`, `render` prende lo status); aggiungi `errors` al blocco import esistente (`auth` c'è già con `[login]`):
 ```go
-func (h *Handler) Home(w http.ResponseWriter, r *http.Request) {
-	visits := h.sm.GetInt(r.Context(), "visits") + 1
-	h.sm.Put(r.Context(), "visits", visits)
-	render(w, r, http.StatusOK, views.Home(visits, h.auth.UserID(r) != ""))
-}
-
-func (h *Handler) Clicked(w http.ResponseWriter, r *http.Request) {
-	render(w, r, http.StatusOK, views.Clicked())
-}
-
 func (h *Handler) LoginPage(w http.ResponseWriter, r *http.Request) {
 	h.loginForm(w, r, http.StatusOK, "", "")
 }
@@ -308,42 +273,20 @@ func (h *Handler) loginAndRedirect(w http.ResponseWriter, r *http.Request, id st
 	}
 	http.Redirect(w, r, "/account", http.StatusSeeOther)
 }
-
-func render(w http.ResponseWriter, r *http.Request, status int, c templ.Component) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(status)
-	if err := c.Render(r.Context(), w); err != nil {
-		slog.Error("render", "err", err)
-	}
-}
 ```
-
-### Route
-```go
-	mux.HandleFunc("GET /login", h.LoginPage)
-	mux.HandleFunc("POST /login", h.Login)
-	mux.HandleFunc("POST /logout", h.Logout)
-	mux.Handle("GET /account", a.RequireAuth(http.HandlerFunc(h.Account)))
-```
+Route: blocco `[login]` del `main.go` unico.
 
 ---
 
 ## 5. Test
 
-Con sessioni il test passa dal middleware, con uno `scs.New()` in memoria:
-```go
-	sm := scs.New() // memstore: basta per i test
-	h := handlers.New(sm) // con DB: handlers.New(nil, sm)
-	// ...
-	sm.LoadAndSave(tc.fn).ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, nil))
-```
-Con login (verificato), credenziali da `t.Setenv` prima di `auth.New`:
+Il test base con sessioni è nel `handlers_test.go` unico (`templates.md` §4). Con login aggiungi (verificato), credenziali da `t.Setenv` prima di `auth.New`:
 ```go
 func TestLogin(t *testing.T) {
 	t.Setenv("LOGIN_EMAIL", "demo@example.com")
 	t.Setenv("LOGIN_PASSWORD", "secret")
 	sm := scs.New()
-	h := handlers.New(sm, auth.New(sm)) // con DB: handlers.New(nil, sm, auth.New(sm))
+	h := handlers.New(hello, sm, auth.New(sm)) // hello: la funzione finta del test unico
 	for _, tc := range []struct {
 		body string
 		want int

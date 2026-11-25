@@ -27,22 +27,7 @@ Layout: frontend in `web/` (`web/views`, `web/static`, `web/src`, `web/scss`, `w
 
 File `VERSION` in radice, una riga: `{{VERSION}}`. È l'unica fonte: task runner, air e Dockerfile la leggono e la iniettano con `-ldflags "-X main.version=..."`.
 
-In `cmd/server/main.go`:
-```go
-var version = "dev" // sovrascritta da -ldflags "-X main.version=..."
-```
-e all'avvio `slog.Info("listening", "addr", addr, "version", version)`.
-
-Route `/healthz`: funzione `healthz` definita in `main.go` accanto a `getenv` (non serve altro stato):
-Registrala nel mux, prima delle altre route.
-`mux.HandleFunc("GET /healthz", healthz)` (già nel `main` di §3).
-```go
-func healthz(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"status": "ok", "version": version})
-}
-```
-(import `encoding/json`.)
+In `cmd/server/main.go` (§3): `var version = "dev"`, loggata all'avvio (`listening`) ed esposta su `GET /healthz`. Con un DB `/healthz` fa anche il ping (timeout 2s): `{"status":"ok","version":"…","db":"ok"}`, oppure 503 con `"status":"degraded","db":"error"`. Senza DB: `{"status":"ok","version":"…"}`.
 
 ---
 
@@ -317,13 +302,24 @@ Con TS/JS aggiungi dopo i due script `<script src="/static/js/app.js" defer></sc
 ```
 
 ### web/views/home.templ
+`HomeData` raccoglie tutto ciò che la home mostra, così la firma di `Home` non cambia con le scelte. Tieni i campi delle scelte fatte e togli le righe marcate delle altre.
 ```templ
 package views
 
-templ Home() {
-	@Layout("{{NAME}}") {
+import "strconv" // [sessions]
+
+type HomeData struct {
+	Message  string // "Hello, world!": dal DB se c'è, altrimenti fisso
+	Visits   int    // [sessions]
+	LoggedIn bool   // [login]
+}
+
+templ Home(d HomeData) {
+	@Layout("{{NAME}}") { // [!login]
+	@Layout("{{NAME}}", d.LoggedIn) { // [login]
 		<main class="mx-auto max-w-xl space-y-6 p-8">
-			<h1 class="text-3xl font-bold">{{NAME}}</h1>
+			<h1 class="text-3xl font-bold">{ d.Message }</h1>
+			<p>Visite in questa sessione: { strconv.Itoa(d.Visits) }</p> <!-- [sessions] -->
 			<button hx-post="/clicked" hx-swap="outerHTML" class="rounded bg-blue-600 px-4 py-2 text-white hover:bg-blue-700">
 				Prova HTMX
 			</button>
@@ -336,12 +332,13 @@ templ Home() {
 	}
 }
 
-templ Clicked() {
-	<p class="font-medium text-blue-700">Risposta dal server via HTMX.</p>
+templ Clicked(message string) {
+	<p class="font-medium text-blue-700">{ message } (risposta del server via HTMX)</p>
 }
 ```
+I marcatori `// [x]` e `<!-- [x] -->` servono solo a chi genera: non restano nei file. `[!x]` = solo se `x` **non** è scelto.
 Usa `x-on:click`, non `@click`: in templ `@` introduce una chiamata a componente.
-Con sessioni `Home` riceve le visite, con login anche `Layout` cambia: vedi `sessions.md`. Con daisyUI/shadcn-templ cambiano le classi/componenti: vedi `ui.md`.
+Con login `Layout` riceve anche `loggedIn` (navbar, `sessions.md` §4). Con daisyUI/shadcn-templ cambiano le classi/componenti: vedi `ui.md`.
 
 ---
 
@@ -349,73 +346,208 @@ Con sessioni `Home` riceve le visite, con login anche `Layout` cambia: vedi `ses
 
 `http.NewCrossOriginProtection()` (Go 1.25) è sempre incluso, come handler più esterno: rifiuta con 403 le richieste non-safe (POST, PUT, DELETE…) cross-origin in base a `Sec-Fetch-Site`/`Origin`. Le GET passano.
 
-Con DB `Handler` riceve `*sql.DB` (`database-sql.md` (o `database-nosql.md`)), con sessioni anche `*scs.SessionManager` (`sessions.md`).
+Questa è l'**unica** versione di `handlers.go` e `main.go`, per tutti i tipi e le scelte. Tieni le righe e i blocchi delle scelte fatte e togli quelli marcati per le altre. Marcatori:
+- `[web]` / `[api]`: tipo di progetto;
+- `[db]`: qualsiasi DB; `[sql]`: DB SQL; `[sqlc]` / `[database/sql]`: accesso SQL; `[mongo]`, `[redis]`;
+- `[sessions]` (anche con login), `[login]`, `[oauth]`;
+- `[embed]`: static embed o hybrid; `[disk]`: static da disco.
+
+I blocchi propri di ogni scelta (`auth.go`, `oauth.go`, `db.go`, store) stanno nei rispettivi reference. Gli handler di login e OAuth si aggiungono in fondo a `handlers.go` (`sessions.md` §4, `oauth.md` §6).
+
+`Handler` non conosce il DB: riceve `hello`, la funzione che produce il messaggio della demo. Così test e handler non cambiano con il motore scelto.
 
 ### internal/handlers/handlers.go
 ```go
 package handlers
 
 import (
+	"context"
+	"encoding/json" // [api]
 	"log/slog"
 	"net/http"
 
-	"github.com/a-h/templ"
+	"github.com/a-h/templ"          // [web]
+	"github.com/alexedwards/scs/v2" // [sessions]
 
-	"{{MODULE}}/web/views"
+	"{{MODULE}}/internal/auth" // [login]
+	"{{MODULE}}/web/views"     // [web]
 )
 
-type Handler struct{}
+// Hello produce il messaggio della demo: query di prova sul DB, oppure testo fisso senza DB (main.go).
+type Hello func(ctx context.Context) (string, error)
 
-func New() *Handler { return &Handler{} }
+type Handler struct {
+	hello Hello
+	sm    *scs.SessionManager // [sessions]
+	auth  *auth.Auth          // [login]
+}
 
+func New(hello Hello, sm *scs.SessionManager, a *auth.Auth) *Handler { // [login]
+func New(hello Hello, sm *scs.SessionManager) *Handler { // [sessions][!login]
+func New(hello Hello) *Handler { // [!sessions]
+	return &Handler{hello: hello, sm: sm, auth: a} // [login]
+	return &Handler{hello: hello, sm: sm} // [sessions][!login]
+	return &Handler{hello: hello} // [!sessions]
+}
+
+// [web]
 func (h *Handler) Home(w http.ResponseWriter, r *http.Request) {
-	render(w, r, views.Home())
+	msg, ok := h.message(w, r)
+	if !ok {
+		return
+	}
+	d := views.HomeData{Message: msg}
+	d.Visits = h.sm.GetInt(r.Context(), "visits") + 1 // [sessions]
+	h.sm.Put(r.Context(), "visits", d.Visits)         // [sessions]
+	d.LoggedIn = h.auth.UserID(r) != ""               // [login]
+	render(w, r, http.StatusOK, views.Home(d))
 }
 
+// [web]
 func (h *Handler) Clicked(w http.ResponseWriter, r *http.Request) {
-	render(w, r, views.Clicked())
+	if msg, ok := h.message(w, r); ok {
+		render(w, r, http.StatusOK, views.Clicked(msg))
+	}
 }
 
-func render(w http.ResponseWriter, r *http.Request, c templ.Component) {
+// [api]
+func (h *Handler) Home(w http.ResponseWriter, r *http.Request) {
+	msg, ok := h.message(w, r)
+	if !ok {
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(map[string]string{"message": msg}); err != nil {
+		slog.Error("encode", "err", err)
+	}
+}
+
+func (h *Handler) message(w http.ResponseWriter, r *http.Request) (string, bool) {
+	msg, err := h.hello(r.Context())
+	if err != nil {
+		slog.Error("hello", "err", err)
+		http.Error(w, "database non raggiungibile", http.StatusServiceUnavailable)
+		return "", false
+	}
+	return msg, true
+}
+
+// [web]
+func render(w http.ResponseWriter, r *http.Request, status int, c templ.Component) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
 	if err := c.Render(r.Context(), w); err != nil {
 		slog.Error("render", "err", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
 	}
 }
 ```
 
 ### cmd/server/main.go (verificato)
+`go get github.com/joho/godotenv`. `godotenv.Load()` legge `.env` se c'è e non sovrascrive le variabili già nell'ambiente (in Docker valgono `environment:` ed `env_file`). Un `.env` assente non è un errore; uno malformato sì.
 ```go
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
+	"time"
 
+	"github.com/alexedwards/scs/v2" // [sessions] (+ import dello store, sessions.md §2)
+	"github.com/joho/godotenv"
+
+	"{{MODULE}}/internal/auth"  // [login]
+	"{{MODULE}}/internal/cache" // [redis]
+	"{{MODULE}}/internal/db"    // [db]
 	"{{MODULE}}/internal/handlers"
 	"{{MODULE}}/internal/logger"
-	"{{MODULE}}/web/static"
+	"{{MODULE}}/internal/store" // [sqlc]
+	"{{MODULE}}/web/static"     // [embed]
 )
 
 var version = "dev" // sovrascritta da -ldflags "-X main.version=..."
 
 func main() {
+	if err := godotenv.Load(); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		slog.Error("env", "err", err)
+		os.Exit(1)
+	}
 	closeLog := logger.Setup() // zerolog/zap/charm: _, closeLog := logger.Setup()
 	defer closeLog()
-
+	ctx := context.Background() // [db]
 	addr := ":" + getenv("PORT", "8080")
-	h := handlers.New()
+
+	// senza DB: messaggio fisso e /healthz senza ping
+	hello := func(context.Context) (string, error) { return "Hello, world!", nil }
+	var ping func(context.Context) error
+
+	// [sql] DSN default: database-sql.md
+	conn, err := db.Open(ctx, getenv("DATABASE_URL", "<DSN default>"))
+	if err != nil {
+		slog.Error("db", "err", err)
+		os.Exit(1)
+	}
+	defer conn.Close()
+	ping = conn.PingContext
+	hello = store.New(conn).Hello // [sqlc]
+	hello = db.Hello(conn)        // [database/sql]
+
+	// [mongo]
+	client, mdb, err := db.Connect(ctx, getenv("MONGODB_URI", "mongodb://localhost:27017"), "{{NAME}}")
+	if err != nil {
+		slog.Error("mongo", "err", err)
+		os.Exit(1)
+	}
+	defer client.Disconnect(context.Background())
+	ping = func(ctx context.Context) error { return client.Ping(ctx, nil) }
+	hello = db.Hello(client)
+
+	// [redis]
+	rdb, err := cache.Open(context.Background(), getenv("REDIS_URL", "redis://localhost:6379/0"))
+	if err != nil {
+		slog.Error("redis", "err", err)
+		os.Exit(1)
+	}
+	defer rdb.Close()
+
+	// [sessions]
+	sm := scs.New()
+	sm.Store = postgresstore.New(conn) // store secondo DB/Redis: sessions.md §2 (memstore: nessuna riga)
+	sm.Lifetime = 24 * time.Hour
+	sm.Cookie.Secure = os.Getenv("COOKIE_SECURE") == "true" // true in produzione (HTTPS)
+
+	a := auth.New(sm) // [login]
+	// [oauth] Mongo: auth.MongoUsers{Users: mdb.Collection("users"), Identities: mdb.Collection("identities")}
+	users := auth.SQLUsers{DB: conn}
+	a.WithOAuth(users, users, auth.LoadProviders(ctx, sm, getenv("OAUTH_REDIRECT_BASE", "http://localhost:8080")))
+
+	h := handlers.New(hello, sm, a) // [login]
+	h := handlers.New(hello, sm) // [sessions][!login]
+	h := handlers.New(hello) // [!sessions]
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", healthz)
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static.FS))) // static=disk: §1
+	mux.HandleFunc("GET /healthz", healthz(ping))
 	mux.HandleFunc("GET /{$}", h.Home)
-	mux.HandleFunc("POST /clicked", h.Clicked)
+	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static.FS)))                     // [web][embed]
+	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.Dir(getenv("STATIC_DIR", "web/static"))))) // [web][disk]
+	mux.HandleFunc("POST /clicked", h.Clicked)                                                                  // [web]
+	// [login]
+	mux.HandleFunc("GET /login", h.LoginPage)
+	mux.HandleFunc("POST /login", h.Login)
+	mux.HandleFunc("POST /logout", h.Logout)
+	mux.Handle("GET /account", a.RequireAuth(http.HandlerFunc(h.Account)))
+	// [oauth]
+	mux.HandleFunc("GET /auth/{provider}", h.OAuthBegin)
+	mux.HandleFunc("GET /auth/{provider}/callback", h.OAuthCallback)
 
-	// CrossOriginProtection: blocca POST/PUT/DELETE cross-origin (CSRF) via Sec-Fetch-Site/Origin.
-	handler := http.NewCrossOriginProtection().Handler(mux)
+	var handler http.Handler = mux
+	handler = sm.LoadAndSave(handler) // [sessions]
+	// CrossOriginProtection, sempre il più esterno: blocca POST/PUT/DELETE cross-origin (CSRF) via Sec-Fetch-Site/Origin.
+	handler = http.NewCrossOriginProtection().Handler(handler)
 
 	slog.Info("listening", "addr", addr, "version", version)
 	if err := http.ListenAndServe(addr, handler); err != nil {
@@ -424,9 +556,23 @@ func main() {
 	}
 }
 
-func healthz(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"status": "ok", "version": version})
+// healthz riporta versione e, con un DB, l'esito del ping (503 se fallisce).
+func healthz(ping func(context.Context) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		res, status := map[string]string{"status": "ok", "version": version}, http.StatusOK
+		if ping != nil {
+			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+			defer cancel()
+			res["db"] = "ok"
+			if err := ping(ctx); err != nil {
+				slog.Warn("healthz", "err", err)
+				res["status"], res["db"], status = "degraded", "error", http.StatusServiceUnavailable
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		json.NewEncoder(w).Encode(res)
+	}
 }
 
 func getenv(k, def string) string {
@@ -436,7 +582,12 @@ func getenv(k, def string) string {
 	return def
 }
 ```
-Route protette: `mux.Handle("GET /x", mw(http.HandlerFunc(h.X)))`.
+- Le due righe "senza DB" restano sempre: sono il default che il blocco del DB sovrascrive (`ping` nil → `/healthz` senza `db`). Con un DB puoi anche fonderle (`hello := store.New(conn).Hello`).
+- Lo store delle sessioni ha bisogno del suo import (`github.com/alexedwards/scs/postgresstore`, `sqlite3store`, `mysqlstore`, `goredisstore`: tabella di `sessions.md`).
+- Lancia `gofmt -w .` dopo aver tolto i marcatori (allineamento dei commenti).
+- Con Redis e un DB, lo store delle sessioni è Redis (`goredisstore.New(rdb)`).
+- `mdb` serve solo a OAuth con Mongo o a un `MongoStore` (sessions.md §2): altrimenti `client, _, err :=`.
+- Route protette: `mux.Handle("GET /x", a.RequireAuth(http.HandlerFunc(h.X)))`.
 
 ---
 
@@ -447,33 +598,60 @@ Route protette: `mux.Handle("GET /x", mw(http.HandlerFunc(h.X)))`.
 package handlers_test
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/alexedwards/scs/v2" // [sessions]
+
+	"{{MODULE}}/internal/auth" // [login]
 	"{{MODULE}}/internal/handlers"
 )
 
+func hello(context.Context) (string, error) { return "Hello, world!", nil }
+
+type route func(*handlers.Handler, http.ResponseWriter, *http.Request)
+
+// serve costruisce l'Handler con la hello data ed esegue una richiesta, dietro le sessioni se ci sono.
+func serve(hello handlers.Hello, fn route, method, path string) *httptest.ResponseRecorder {
+	sm := scs.New() // [sessions] memstore: basta per i test
+	h := handlers.New(hello, sm, auth.New(sm)) // [login]
+	h := handlers.New(hello, sm) // [sessions][!login]
+	h := handlers.New(hello) // [!sessions]
+	var next http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fn(h, w, r) })
+	next = sm.LoadAndSave(next) // [sessions]
+	rec := httptest.NewRecorder()
+	next.ServeHTTP(rec, httptest.NewRequest(method, path, nil))
+	return rec
+}
+
 func TestRoutes(t *testing.T) {
-	h := handlers.New()
 	for _, tc := range []struct {
-		method, path, want string
-		fn                 http.HandlerFunc
+		method, path string
+		fn           route
 	}{
-		{"GET", "/", "hx-post=\"/clicked\"", h.Home},
-		{"POST", "/clicked", "HTMX", h.Clicked},
+		{"GET", "/", (*handlers.Handler).Home},
+		{"POST", "/clicked", (*handlers.Handler).Clicked}, // [web]
 	} {
-		rec := httptest.NewRecorder()
-		tc.fn(rec, httptest.NewRequest(tc.method, tc.path, nil))
-		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), tc.want) {
+		rec := serve(hello, tc.fn, tc.method, tc.path)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Hello, world!") {
 			t.Errorf("%s %s = %d, body: %s", tc.method, tc.path, rec.Code, rec.Body)
 		}
 	}
 }
-```
 
-Con sessioni ogni handler va avvolto in `sm.LoadAndSave(tc.fn).ServeHTTP(...)` (senza, `GetInt` va in panic: "no session data in context"). Costruzione secondo la firma di `handlers.New` (`sessions.md` §3): `New(sm)` senza DB, `New(nil, sm)` con DB, più `a` con login.
+// Un DB irraggiungibile non deve dare 200.
+func TestHelloError(t *testing.T) {
+	down := func(context.Context) (string, error) { return "", errors.New("down") }
+	if rec := serve(down, (*handlers.Handler).Home, "GET", "/"); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("GET / con DB giù = %d, want 503", rec.Code)
+	}
+}
+```
+Con sessioni gli handler passano da `sm.LoadAndSave` (senza, `GetInt` va in panic: "no session data in context"). Il test del login demo è in `sessions.md` §5.
 
 ---
 
@@ -493,7 +671,7 @@ Ogni variante ha: `tools`, `templ`, `css`, `generate`, `build`, `run`, `test`, `
   { "private": true, "devDependencies": { "tailwindcss": "{{TAILWIND_VERSION senza v}}", "@tailwindcss/cli": "{{TAILWIND_VERSION senza v}}" } }
   ```
   Con webpack unisci queste devDependencies a quelle di `frontend.md` §5. Il comando CSS (`npx @tailwindcss/cli ...`) va anche nel `pre_cmd` di air.
-- Senza nessun tool da scaricare (CSS puro + esbuild/nessun bundler): niente target `tools`, e `dev` non dipende da `tools`.
+- Senza nessun tool da scaricare (CSS puro + esbuild/nessun bundler): niente target `tools`; `dev:` senza dipendenze (`go tool air`, o senza air `dev: run`).
 - daisyUI standalone: `tools` scarica anche i file `.mjs` (vedi `ui.md`).
 - Con compose: target `up` (`docker compose -f deploy/docker-compose.yml up -d --build`) e `down` (`docker compose -f deploy/docker-compose.yml down`). Solo Dockerfile: target `docker` (`docker build -f deploy/Dockerfile -t {{NAME}} .`).
 
@@ -629,6 +807,19 @@ down:
     {{compose}} down
 ```
 Anche qui `{{...}}` è interpolazione di just, tranne `{{TAILWIND_VERSION}}`.
+Ricette da aggiungere secondo le scelte (verificato; stesso schema in Makefile e Taskfile):
+```just
+tools:   # con npm (webpack, Tailwind npm, JS libs npm), in aggiunta alla riga Tailwind
+    @test -d node_modules || npm install
+
+sqlc:    # con sqlc
+    sqlc generate
+
+js: tools    # con TS/JS: comando di frontend.md §3-§5
+    npx webpack --mode production
+
+generate: sqlc templ css js    # solo i target presenti, in quest'ordine
+```
 Senza compose togli `compose`/`up`/`down` da tutte le varianti.
 
 ---
@@ -650,7 +841,7 @@ tmp_dir = "tmp"
 [misc]
   clean_on_exit = true
 ```
-Con sqlc aggiungi `"sqlc generate"` in testa a `pre_cmd`. Con TS/JS aggiungi il comando `js` a `pre_cmd` e `"ts"`, `"js"`, `"scss"` a `include_ext`; escludi `web/static/js/app.js` con `exclude_regex` (`"web/static/js/app\\.js$"`).
+`<comando CSS>` è quello di §5: con Tailwind standalone `bin/tailwindcss -i web/static/css/input.css -o web/static/css/output.css --minify` (SCSS: `frontend.md` §7; CSS puro: niente). Con sqlc aggiungi `"sqlc generate"` in testa a `pre_cmd`. Con TS/JS aggiungi il comando `js` a `pre_cmd` e `"ts"`, `"js"`, `"scss"` a `include_ext`; escludi `web/static/js/app.js` con `exclude_regex` (`"web/static/js/app\\.js$"`).
 Con `static=hybrid`: `cmd = "go build -tags dev ..."`; gli asset si leggono da disco, quindi dopo un cambio CSS/JS basta rigenerarli (es. `tailwindcss --watch` in un secondo terminale) senza riavviare.
 Con `static=disk` nessun cambio: il server legge sempre da disco.
 Nota: air come `go tool` aggiunge ~20 dipendenze indirette a go.mod (hugo incluso). Se all'utente dà fastidio: `go install github.com/air-verse/air@latest` e `air` al posto di `go tool air`.
@@ -737,8 +928,11 @@ services:
       dockerfile: deploy/Dockerfile
     ports: ["8080:8080"]
     env_file: [{ path: ../.env, required: false }] # LOGIN_*, OAuth, LOG_*: dalla .env della radice se c'è
+    environment:
+      PORT: "8080" # vince sul PORT della .env locale
 ```
 - `env_file` con `required: false` (Compose ≥ 2.24): senza `.env` il servizio parte lo stesso. Va messo in ogni compose (anche quelli con DB di `database-sql.md` / `database-nosql.md`); le variabili in `environment:` hanno la precedenza.
+- `PORT: "8080"` in `environment:` è obbligatorio (verificato): senza, il `PORT` della `.env` locale entra nel container e non corrisponde più alla mappatura `ports:`.
 - `name:` è obbligatorio: senza, il nome del progetto compose è quello della cartella (`deploy`), uguale per tutti i progetti, e container e volumi collidono.
 - I path relativi (`context`, `env_file`, bind mount) partono da `deploy/`: `context: ..`; `dockerfile` è relativo al contesto. Un `env_file` della radice è `../.env`.
 - Comandi: `docker compose -f deploy/docker-compose.yml ...` (target `up`/`down` del task runner). Non aggiungere `--project-directory .`: sposterebbe la base dei path relativi e `context: ..` uscirebbe dal progetto.
@@ -769,4 +963,5 @@ LOG_LEVEL=info
 LOG_FORMAT=text
 # LOG_FILE=logs/app.log
 ```
-Più `DATABASE_URL` con DB, `COOKIE_SECURE=false` con sessioni, `STATIC_DIR=web/static` con `static=disk`, variabili OAuth (`oauth.md`).
+Più `DATABASE_URL` con DB, `COOKIE_SECURE=false` con sessioni, `LOGIN_EMAIL`/`LOGIN_PASSWORD` con login, `STATIC_DIR=web/static` con `static=disk`, variabili OAuth (`oauth.md`).
+Il server la usa così: `cp .env.example .env` (letta da godotenv all'avvio, §3). `.env` è in `.gitignore` e in `Dockerfile.dockerignore`; in compose arriva con l'`env_file` opzionale (§7). In `.env` i DSN puntano a `localhost`; nel container valgono quelli di `environment:` in compose, che hanno la precedenza.

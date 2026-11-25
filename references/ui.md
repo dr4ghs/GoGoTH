@@ -32,7 +32,7 @@ web/static/css/daisyui.mjs:
 Classi daisyUI al posto di quelle Tailwind della home base:
 - `<body class="min-h-screen bg-base-200">`
 - pulsante HTMX: `class="btn btn-primary"`, pulsante Alpine: `class="btn btn-secondary"`
-- frammento `Clicked`: `class="font-medium text-primary"`
+- frammento `Clicked(message)`: `class="font-medium text-primary"`
 
 ---
 
@@ -77,13 +77,15 @@ import (
 	"{{MODULE}}/web/components/card"
 )
 
-templ Home() {
+// HomeData come in templates.md §2 (stessi campi secondo le scelte).
+
+templ Home(d HomeData) {
 	@Layout("{{NAME}}") {
 		<main class="mx-auto max-w-xl p-8">
 			@card.Card() {
 				@card.Header() {
 					@card.Title() {
-						{{NAME}}
+						{ d.Message }
 					}
 					@card.Description() {
 						Stack GoTTH con shadcn-templ
@@ -106,10 +108,10 @@ templ Home() {
 	}
 }
 
-templ Clicked() {
-	<p class="font-medium text-primary">Risposta dal server via HTMX.</p>
+templ Clicked(message string) {
+	<p class="font-medium text-primary">{ message } (risposta del server via HTMX)</p>
 }
 ```
-Attributi HTMX/Alpine passano da `Props.Attributes`. Con sessioni, la descrizione mostra le visite (`sessions.md` §3).
+Attributi HTMX/Alpine passano da `Props.Attributes`. `HomeData` resta in `home.templ`. Con sessioni, la descrizione mostra le visite (`d.Visits`).
 
 `deploy/Dockerfile` npm: nello stage `css` copia anche `web/components/`.

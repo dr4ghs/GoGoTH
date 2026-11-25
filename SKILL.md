@@ -150,7 +150,8 @@ Dopo il questionario riassumi le scelte in una riga e procedi senza chiedere con
 - **Protezione CSRF**: `http.NewCrossOriginProtection()` di net/http attorno al mux.
 - **Versione**: file `VERSION` (unica fonte), iniettata con `-ldflags "-X main.version=..."`, loggata all'avvio ed esposta su `GET /healthz`.
 - **Test**: `internal/handlers/handlers_test.go` con `httptest`.
-- **`.env.example`** con le variabili lette dal server. Niente godotenv: il README spiega `set -a; . ./.env; set +a`.
+- **`.env`**: `.env.example` con le variabili lette dal server; all'avvio `godotenv.Load()` carica `.env` se c'è (`templates.md` §3). Il README dice `cp .env.example .env`.
+- **Demo hello world**: home, frammento HTMX e `GET /` dell'API mostrano "Hello, world!", letto dal DB con una query di prova se c'è un DB. Nessuna tabella demo.
 
 ## 5. Prerequisiti
 
@@ -219,16 +220,17 @@ Nella cartella del progetto, in questo ordine (gli asset embedded devono esister
 
 1. `go mod init {{MODULE}}` (+ `go mod edit -go=X.Y` se versione Go diversa)
 2. `go get -tool github.com/a-h/templ/cmd/templ@latest` e `go get github.com/a-h/templ` (runtime importato dagli handler) (+ air, esbuild se scelti: `go get -tool ...@latest`; API: niente templ)
-3. dipendenze di logger, DB, migrazioni, sessioni, OAuth, Redis (vedi reference)
+3. `go get github.com/joho/godotenv` e le dipendenze di logger, DB, migrazioni, sessioni, OAuth, Redis (vedi reference)
 4. shadcn-templ: `init` + `add` (vedi `ui.md`), prima di scrivere le views
 5. scrivi i file; JS vendored: scaricali in `web/static/js/`
 6. tool frontend: target `tools` del task runner (Tailwind/Dart Sass/daisyUI) e/o `npm install`
 7. `sqlc generate` se sqlc
 8. target `generate` del task runner (templ, CSS, JS)
 9. `go mod tidy && go vet ./... && go build ./... && go test ./...`
-10. Smoke test (tipo API: quello di `api.md`): avvia il server in background su una porta libera (`PORT=...`), salva il PID (`$!`) per terminarlo dopo (non `pkill`), e con `curl` verifica:
-    - `GET /` → 200, CSS e `app.js` → 200, `POST /clicked` → 200 col frammento
-    - `GET /healthz` → 200 con la versione di `VERSION`
+10. Smoke test (tipo API: quello di `api.md`): target `build` del task runner (crea `bin/app`), poi avvia `bin/app` in background su una porta libera (`PORT=...`), salva il PID (`$!`) per terminarlo dopo (non `pkill`), e con `curl` verifica:
+    - `GET /` → 200 con "Hello, world!", CSS e `app.js` → 200, `POST /clicked` → 200 col frammento con "Hello, world!"
+    - `GET /healthz` → 200 con la versione di `VERSION` (con DB anche `"db":"ok"`; DB fermato → 503)
+    - `.env`: una variabile messa solo in `.env` (es. `PORT`) viene letta
     - `POST /clicked` con header `Sec-Fetch-Site: cross-site` → 403 (CSRF attivo)
     - con sessioni: la home con lo stesso cookie jar conta le visite
     - con login (avvia con `LOGIN_EMAIL`/`LOGIN_PASSWORD`): login giusto → 303 e `/account` 200; logout → `/account` 303 su `/login`; login sbagliato → 422

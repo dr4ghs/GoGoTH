@@ -65,17 +65,20 @@ func ensureIndexes(ctx context.Context, database *mongo.Database) error {
 ```
 Senza auth esterna `ensureIndexes` non serve: toglila (e l'import di `bson`), crea solo ciò che il progetto usa.
 
-### Wiring
-`Handler` riceve `*mongo.Database`. In main:
+### Wiring e hello
+Blocco `[mongo]` del `main.go` unico (`templates.md` §3): `db.Connect`, `ping` per `/healthz`, `hello = db.Hello(client)`. `Handler` non riceve il DB. In `mongo.go`:
 ```go
-	client, mdb, err := db.Connect(context.Background(), getenv("MONGODB_URI", "mongodb://localhost:27017"), "{{NAME}}")
-	if err != nil {
-		slog.Error("mongo", "err", err)
-		os.Exit(1)
+// Hello è la prova della demo (handlers.Hello): il messaggio arriva solo se Mongo risponde.
+func Hello(client *mongo.Client) func(context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		if err := client.Ping(ctx, nil); err != nil {
+			return "", err
+		}
+		return "Hello, world!", nil
 	}
-	defer client.Disconnect(context.Background())
+}
 ```
-Test: gli handler demo non usano Mongo, `handlers.New(nil)` basta.
+Test: gli handler ricevono una `hello` finta, nessun Mongo.
 
 ### Store sessioni
 `scs/mongodbstore` usa il driver v1: non è compatibile. Con Redis usa `goredisstore` (§2); altrimenti `internal/db/mongostore.go`:
@@ -218,6 +221,7 @@ services:
     ports: ["8080:8080"]
     env_file: [{ path: ../.env, required: false }]
     environment:
+      PORT: "8080" # vince sul PORT della .env locale
       MONGODB_URI: "mongodb://db:27017"
       REDIS_URL: "redis://redis:6379/0"
     depends_on:

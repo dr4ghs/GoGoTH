@@ -27,22 +27,18 @@ Il DSN arriva da `DATABASE_URL` (con default locale). SQLite resta pure Go: `CGO
 1. Schema iniziale
 2. Migrazioni: goose / golang-migrate / nessuna
 3. sqlc
-4. Wiring in handlers e main
+4. Wiring in main, hello senza sqlc
 5. docker-compose
 
 ---
 
 ## 1. Schema iniziale
 
-Tabella demo `notes` (SQLite; per Postgres usa la tabella di conversione sopra):
+Nessuna tabella demo: la demo usa una query letterale (§3). La migrazione iniziale contiene solo le tabelle delle scelte: `sessions` con sessioni su DB (`sessions.md` §1), `users` e `identities` con auth esterna (`oauth.md` §1).
+Se non serve nessuna tabella, la migrazione iniziale contiene solo un commento (verificato con goose e golang-migrate): prova che il runner delle migrazioni gira e serve a sqlc come schema. Senza migrazioni, `schema.sql` contiene solo un commento.
 ```sql
-CREATE TABLE notes (
-    id INTEGER PRIMARY KEY,
-    body TEXT NOT NULL,
-    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
+-- nessuna tabella ancora: aggiungi qui lo schema del progetto
 ```
-Con sessioni su DB aggiungi `sessions` dalla stessa migrazione (`sessions.md` §1); con auth esterna anche `users` e `identities` (`oauth.md` §1).
 
 ---
 
@@ -54,10 +50,10 @@ Con sessioni su DB aggiungi `sessions` dalla stessa migrazione (`sessions.md` §
 `internal/db/migrations/00001_init.sql`:
 ```sql
 -- +goose Up
-CREATE TABLE notes (...);
+-- tabelle delle scelte (§1), oppure solo questo commento
 
 -- +goose Down
-DROP TABLE notes;
+-- DROP delle stesse tabelle, in ordine inverso
 ```
 
 `internal/db/db.go`:
@@ -201,22 +197,13 @@ e in `Open`, dopo il ping: `conn.ExecContext(ctx, schema)`. Per il resto `Open` 
 
 ## 3. sqlc
 
-### internal/db/queries.sql
+### internal/db/queries.sql (verificato con i tre motori)
+Query di prova della demo: verifica connessione, driver e codice sqlc senza bisogno di tabelle.
 ```sql
--- name: ListNotes :many
-SELECT id, body, created_at FROM notes ORDER BY id DESC;
-
--- name: CreateNote :one
-INSERT INTO notes (body) VALUES (?) RETURNING id, body, created_at;
+-- name: Hello :one
+SELECT 'Hello, world!' AS message;
 ```
-PostgreSQL: `$1` al posto di `?`. MySQL (niente RETURNING):
-```sql
--- name: CreateNote :execlastid
-INSERT INTO notes (body) VALUES (?);
-
--- name: GetNote :one
-SELECT id, body, created_at FROM notes WHERE id = ?;
-```
+PostgreSQL: `SELECT 'Hello, world!'::text AS message;` (senza cast sqlc non sa il tipo). sqlc genera `func (q *Queries) Hello(ctx context.Context) (string, error)`, che è già un `handlers.Hello`: in main `hello := store.New(conn).Hello`.
 
 ### sqlc.yaml
 ```yaml
@@ -237,27 +224,21 @@ Resta su `database/sql` (nessun `sql_package`): `store.New(conn)` accetta il `*s
 
 ## 4. Wiring
 
-`internal/handlers/handlers.go` (web; con sessioni e login `New` riceve anche `sm` e `a`, `sessions.md` §3; tipo API: `New(q *store.Queries)` di `api.md`):
-```go
-type Handler struct {
-	db *sql.DB
-	q  *store.Queries // solo sqlc
-}
+Blocco `[sql]` del `main.go` unico (`templates.md` §3): `db.Open`, `ping = conn.PingContext` per `/healthz`, `hello` da sqlc. `Handler` non riceve il DB.
 
-func New(db *sql.DB) *Handler { return &Handler{db: db, q: store.New(db)} }
-```
-`cmd/server/main.go`, prima del mux:
+Con `access=sql` (niente sqlc), in `internal/db/db.go`:
 ```go
-	conn, err := db.Open(context.Background(), getenv("DATABASE_URL", "<DSN default>"))
-	if err != nil {
-		slog.Error("db", "err", err)
-		os.Exit(1)
+// Hello è la query di prova della demo (handlers.Hello).
+func Hello(conn *sql.DB) func(context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		var msg string
+		err := conn.QueryRowContext(ctx, `SELECT 'Hello, world!'`).Scan(&msg) // [PostgreSQL] 'Hello, world!'::text
+		return msg, err
 	}
-	defer conn.Close()
-	h := handlers.New(conn)
+}
 ```
 
-Test: gli handler demo non usano il DB, quindi `handlers.New(nil)` basta. Se un test serve il DB: SQLite → `db.Open(ctx, "file:"+filepath.Join(t.TempDir(), "test.db"))`; Postgres → `DATABASE_URL` da env e `t.Skip` se assente.
+Test: gli handler ricevono una `hello` finta (`templates.md` §4), nessun DB. Se un test serve il DB: SQLite → `db.Open(ctx, "file:"+filepath.Join(t.TempDir(), "test.db"))`; Postgres → `DATABASE_URL` da env e `t.Skip` se assente.
 
 ---
 
@@ -274,6 +255,7 @@ services:
     ports: ["8080:8080"]
     env_file: [{ path: ../.env, required: false }]
     environment:
+      PORT: "8080" # vince sul PORT della .env locale
       DATABASE_URL: "file:/data/{{NAME}}.db?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)"
     volumes: [data:/data]
 volumes:
@@ -288,6 +270,7 @@ services:
     ports: ["8080:8080"]
     env_file: [{ path: ../.env, required: false }]
     environment:
+      PORT: "8080" # vince sul PORT della .env locale
       DATABASE_URL: "postgres://app:app@db:5432/{{NAME}}?sslmode=disable"
     depends_on:
       db: { condition: service_healthy }
@@ -315,6 +298,7 @@ services:
     ports: ["8080:8080"]
     env_file: [{ path: ../.env, required: false }]
     environment:
+      PORT: "8080" # vince sul PORT della .env locale
       DATABASE_URL: "app:app@tcp(db:3306)/{{NAME}}?parseTime=true&multiStatements=true"
     depends_on:
       db: { condition: service_healthy }

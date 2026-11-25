@@ -631,13 +631,7 @@ Sono GET: `CrossOriginProtection` le lascia passare. Il cookie di sessione scs �
 
 ## 7. Wiring in main, env
 
-Dopo `auth.New`:
-```go
-	base := getenv("OAUTH_REDIRECT_BASE", "http://localhost:8080")
-	users := auth.SQLUsers{DB: conn} // Mongo: auth.MongoUsers{Users: mdb.Collection("users"), Identities: mdb.Collection("identities")}
-	a := auth.New(sm).WithOAuth(users, users, auth.LoadProviders(context.Background(), sm, base))
-```
-Nessun provider configurato non è un errore: la pagina di login non mostra pulsanti.
+Blocchi `[oauth]` del `main.go` unico (`templates.md` §3): `WithOAuth` dopo `auth.New(sm)` e le due route `/auth/{provider}`. Nessun provider configurato non è un errore: la pagina di login non mostra pulsanti.
 
 `.env.example`, solo i provider scelti:
 ```
