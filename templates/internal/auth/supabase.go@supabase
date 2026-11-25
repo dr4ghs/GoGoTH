@@ -1,0 +1,52 @@
+package auth
+
+import (
+	"net/http"
+	"os"
+
+	"github.com/alexedwards/scs/v2"
+	supabase "github.com/supabase-community/auth-go"
+	"github.com/supabase-community/auth-go/types"
+)
+
+type supabaseProvider struct {
+	sm       *scs.SessionManager
+	client   supabase.Client
+	provider types.Provider
+	redirect string
+}
+
+func newSupabase(sm *scs.SessionManager, base string) *supabaseProvider {
+	ref, key := os.Getenv("SUPABASE_PROJECT_REF"), os.Getenv("SUPABASE_ANON_KEY")
+	if ref == "" || key == "" {
+		return nil
+	}
+	return &supabaseProvider{
+		sm: sm, client: supabase.New(ref, key),
+		provider: types.Provider(os.Getenv("SUPABASE_PROVIDER")), // es. github, google
+		redirect: base + "/auth/supabase/callback",
+	}
+}
+
+func (p *supabaseProvider) Begin(w http.ResponseWriter, r *http.Request) {
+	res, err := p.client.Authorize(types.AuthorizeRequest{Provider: p.provider, RedirectTo: p.redirect, FlowType: types.FlowPKCE})
+	if err != nil {
+		http.Error(w, "provider non disponibile", http.StatusBadGateway)
+		return
+	}
+	p.sm.Put(r.Context(), "oauth_verifier", res.Verifier)
+	http.Redirect(w, r, res.AuthorizationURL, http.StatusFound)
+}
+
+func (p *supabaseProvider) Finish(r *http.Request) (Identity, error) {
+	verifier := p.sm.PopString(r.Context(), "oauth_verifier") // il verifier PKCE in sessione lega il callback a questo browser
+	if verifier == "" || r.FormValue("code") == "" {
+		return Identity{}, ErrOAuthState
+	}
+	tok, err := p.client.Token(types.TokenRequest{GrantType: "pkce", Code: r.FormValue("code"), CodeVerifier: verifier})
+	if err != nil {
+		return Identity{}, err
+	}
+	u := tok.User
+	return Identity{Provider: "supabase", Subject: u.ID.String(), Email: u.Email, EmailVerified: u.EmailConfirmedAt != nil}, nil
+}

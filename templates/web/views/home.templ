@@ -1,0 +1,40 @@
+// go-goth: [web][!shadcn]
+package views
+
+import "strconv" // [sessions]
+
+type HomeData struct {
+	Message  string // "Hello, world!": dal DB se c'è, altrimenti fisso
+	Visits   int    // [sessions]
+	LoggedIn bool   // [login]
+}
+
+templ Home(d HomeData) {
+	@Layout("{{NAME}}") { // [!login]
+	@Layout("{{NAME}}", d.LoggedIn) { // [login]
+		<main class="mx-auto max-w-xl space-y-6 p-8"> <!-- [!css][!scss] -->
+		<main class="container"> <!-- [!tailwind][!tailwindnpm] -->
+			<h1 class="text-3xl font-bold">{ d.Message }</h1> <!-- [!css][!scss] -->
+			<h1>{ d.Message }</h1> <!-- [!tailwind][!tailwindnpm] -->
+			<p>Visite in questa sessione: { strconv.Itoa(d.Visits) }</p> <!-- [sessions] -->
+			<button hx-post="/clicked" hx-swap="outerHTML" class="rounded bg-blue-600 px-4 py-2 text-white hover:bg-blue-700"> <!-- [!css][!scss][!daisyui] -->
+			<button hx-post="/clicked" hx-swap="outerHTML" class="btn btn-primary"> <!-- [daisyui] -->
+			<button hx-post="/clicked" hx-swap="outerHTML" class="btn btn-primary"> <!-- [!tailwind][!tailwindnpm] -->
+				Prova HTMX
+			</button>
+			<div x-data="{ count: 0 }">
+				<button x-on:click="count++" class="rounded bg-emerald-600 px-4 py-2 text-white hover:bg-emerald-700"> <!-- [!css][!scss][!daisyui] -->
+				<button x-on:click="count++" class="btn btn-secondary"> <!-- [daisyui] -->
+				<button x-on:click="count++" class="btn btn-secondary"> <!-- [!tailwind][!tailwindnpm] -->
+					Alpine: <span x-text="count"></span>
+				</button>
+			</div>
+		</main>
+	}
+}
+
+templ Clicked(message string) {
+	<p class="font-medium text-blue-700">{ message } (risposta del server via HTMX)</p> <!-- [!css][!scss][!daisyui] -->
+	<p class="font-medium text-primary">{ message } (risposta del server via HTMX)</p> <!-- [daisyui] -->
+	<p class="msg">{ message } (risposta del server via HTMX)</p> <!-- [!tailwind][!tailwindnpm] -->
+}

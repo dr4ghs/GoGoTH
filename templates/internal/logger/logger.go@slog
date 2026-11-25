@@ -1,0 +1,31 @@
+package logger
+
+import (
+	"io"
+	"log/slog"
+	"os"
+
+	"gopkg.in/natefinch/lumberjack.v2"
+)
+
+// Setup configura slog come logger globale. Schermo sempre; con LOG_FILE anche file con rotazione.
+// LOG_LEVEL: debug|info|warn|error (default info). LOG_FORMAT: text|json (default text).
+func Setup() (close func() error) {
+	var level slog.Level
+	if err := level.UnmarshalText([]byte(os.Getenv("LOG_LEVEL"))); err != nil {
+		level = slog.LevelInfo
+	}
+	var w io.Writer = os.Stdout
+	close = func() error { return nil }
+	if path := os.Getenv("LOG_FILE"); path != "" {
+		f := &lumberjack.Logger{Filename: path, MaxSize: 100, MaxBackups: 5, MaxAge: 30, Compress: true} // MB, file, giorni
+		w, close = io.MultiWriter(os.Stdout, f), f.Close
+	}
+	opts := &slog.HandlerOptions{Level: level}
+	var h slog.Handler = slog.NewTextHandler(w, opts)
+	if os.Getenv("LOG_FORMAT") == "json" {
+		h = slog.NewJSONHandler(w, opts)
+	}
+	slog.SetDefault(slog.New(h))
+	return close
+}

@@ -1,0 +1,61 @@
+package auth
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strconv"
+)
+
+type SQLUsers struct{ DB *sql.DB }
+
+// [!mysql]
+func (s SQLUsers) CreateUser(ctx context.Context, email string) (string, error) {
+	var id int64
+	err := s.DB.QueryRowContext(ctx,
+		`INSERT INTO users (email) VALUES (?) RETURNING id`, email).Scan(&id) // [sqlite]
+		`INSERT INTO users (email) VALUES ($1) RETURNING id`, email).Scan(&id) // [postgres]
+	return strconv.FormatInt(id, 10), err
+}
+
+// [mysql]
+func (s SQLUsers) CreateUser(ctx context.Context, email string) (string, error) {
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO users (email) VALUES (?)`, email)
+	if err != nil {
+		return "", err
+	}
+	id, err := res.LastInsertId()
+	return strconv.FormatInt(id, 10), err
+}
+
+func (s SQLUsers) UserByEmail(ctx context.Context, email string) (string, error) {
+	var id int64
+	err := s.DB.QueryRowContext(ctx, `SELECT id FROM users WHERE email = ?`, email).Scan(&id) // [!postgres]
+	err := s.DB.QueryRowContext(ctx, `SELECT id FROM users WHERE email = $1`, email).Scan(&id) // [postgres]
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrUserNotFound
+	}
+	return strconv.FormatInt(id, 10), err
+}
+
+func (s SQLUsers) UserByIdentity(ctx context.Context, provider, subject string) (string, error) {
+	var id int64
+	err := s.DB.QueryRowContext(ctx,
+		`SELECT user_id FROM identities WHERE provider = ? AND subject = ?`, provider, subject).Scan(&id) // [!postgres]
+		`SELECT user_id FROM identities WHERE provider = $1 AND subject = $2`, provider, subject).Scan(&id) // [postgres]
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrUserNotFound
+	}
+	return strconv.FormatInt(id, 10), err
+}
+
+func (s SQLUsers) CreateIdentity(ctx context.Context, userID, provider, subject string) error {
+	uid, err := strconv.ParseInt(userID, 10, 64)
+	if err != nil {
+		return err
+	}
+	_, err = s.DB.ExecContext(ctx,
+		`INSERT INTO identities (user_id, provider, subject) VALUES (?, ?, ?)`, uid, provider, subject) // [!postgres]
+		`INSERT INTO identities (user_id, provider, subject) VALUES ($1, $2, $3)`, uid, provider, subject) // [postgres]
+	return err
+}

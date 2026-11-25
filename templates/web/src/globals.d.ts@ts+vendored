@@ -1,0 +1,2 @@
+declare const htmx: { version: string };
+declare const Alpine: { version: string };

@@ -1,0 +1,33 @@
+package logger
+
+import (
+	"log/slog"
+	"os"
+	"time"
+
+	"github.com/charmbracelet/log"
+	"gopkg.in/natefinch/lumberjack.v2"
+)
+
+// Setup crea il logger charm e lo collega a slog, così il resto del codice usa slog.
+// Schermo sempre (colorato con LOG_FORMAT=text, default); con LOG_FILE anche file JSON con rotazione.
+func Setup() (*log.Logger, func() error) {
+	level, err := log.ParseLevel(os.Getenv("LOG_LEVEL"))
+	if err != nil {
+		level = log.InfoLevel
+	}
+	opts := log.Options{Level: level, ReportTimestamp: true, TimeFormat: time.Kitchen}
+	if os.Getenv("LOG_FORMAT") == "json" {
+		opts.Formatter, opts.TimeFormat = log.JSONFormatter, time.RFC3339
+	}
+	screen := log.NewWithOptions(os.Stdout, opts)
+	handlers := []slog.Handler{screen}
+	close := func() error { return nil }
+	if path := os.Getenv("LOG_FILE"); path != "" {
+		f := &lumberjack.Logger{Filename: path, MaxSize: 100, MaxBackups: 5, MaxAge: 30, Compress: true}
+		handlers = append(handlers, log.NewWithOptions(f, log.Options{Level: level, ReportTimestamp: true, TimeFormat: time.RFC3339, Formatter: log.JSONFormatter}))
+		close = f.Close
+	}
+	slog.SetDefault(slog.New(slog.NewMultiHandler(handlers...))) // Go ≥ 1.26
+	return screen, close
+}

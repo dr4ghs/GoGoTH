@@ -1,0 +1,51 @@
+// go-goth: [web]
+package views
+
+templ Layout(title string) { // [!login]
+templ Layout(title string, loggedIn bool) { // [login]
+	<!DOCTYPE html>
+	<html lang="it">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<title>{ title }</title>
+			<link rel="stylesheet" href="/static/css/output.css"/> <!-- [!css] -->
+			<link rel="stylesheet" href="/static/css/app.css"/> <!-- [css] -->
+			<script src="/static/js/htmx.min.js" defer></script> <!-- [vendored] -->
+			<script src="/static/js/alpine.min.js" defer></script> <!-- [vendored] -->
+			<script src="https://cdn.jsdelivr.net/npm/htmx.org@{{HTMX_VERSION}}/dist/htmx.min.js" defer></script> <!-- [cdn] -->
+			<script src="https://cdn.jsdelivr.net/npm/alpinejs@{{ALPINE_VERSION}}/dist/cdn.min.js" defer></script> <!-- [cdn] -->
+			<script src="/static/js/app.js" defer></script> <!-- [ts] -->
+			<script src="/static/js/app.js" defer></script> <!-- [js] -->
+		</head>
+		<body class="min-h-screen bg-slate-50 text-slate-900"> <!-- [!css][!scss][!daisyui][!shadcn] -->
+		<body class="min-h-screen bg-base-200"> <!-- [daisyui] -->
+		<body class="min-h-screen bg-background text-foreground"> <!-- [shadcn] -->
+		<body> <!-- [!tailwind][!tailwindnpm] -->
+
+			<!-- [login] -->
+			<nav class="flex items-center gap-2 border-b bg-white px-8 py-3 shadow-sm"> <!-- [!css][!scss][!daisyui] -->
+			<nav class="navbar bg-base-100 shadow-sm"> <!-- [daisyui] -->
+			<nav> <!-- [!tailwind][!tailwindnpm] -->
+				<a href="/" class="mr-auto text-xl font-bold">{{NAME}}</a> <!-- [!css][!scss] -->
+				<a href="/" class="brand">{{NAME}}</a> <!-- [!tailwind][!tailwindnpm] -->
+				if loggedIn {
+					<a href="/account" class="rounded border px-3 py-1 text-sm">Account</a> <!-- [!css][!scss][!daisyui] -->
+					<a href="/account" class="btn btn-sm">Account</a> <!-- [daisyui] -->
+					<a href="/account" class="btn btn-secondary">Account</a> <!-- [!tailwind][!tailwindnpm] -->
+					<form method="post" action="/logout">
+						<button class="rounded border px-3 py-1 text-sm">Esci</button> <!-- [!css][!scss][!daisyui] -->
+						<button class="btn btn-sm">Esci</button> <!-- [daisyui] -->
+						<button class="btn btn-secondary">Esci</button> <!-- [!tailwind][!tailwindnpm] -->
+					</form>
+				} else {
+					<a href="/login" class="rounded bg-blue-600 px-3 py-1 text-sm text-white">Accedi</a> <!-- [!css][!scss][!daisyui] -->
+					<a href="/login" class="btn btn-sm btn-primary">Accedi</a> <!-- [daisyui] -->
+					<a href="/login" class="btn btn-primary">Accedi</a> <!-- [!tailwind][!tailwindnpm] -->
+				}
+			</nav>
+
+			{ children... }
+		</body>
+	</html>
+}

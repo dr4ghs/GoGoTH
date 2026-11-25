@@ -1,0 +1,64 @@
+package auth
+
+import (
+	"encoding/base64"
+	"html/template"
+	"net/http"
+	"os"
+	"strings"
+
+	"github.com/clerk/clerk-sdk-go/v2"
+	"github.com/clerk/clerk-sdk-go/v2/jwt"
+	"github.com/clerk/clerk-sdk-go/v2/user"
+)
+
+type clerkProvider struct{ publishableKey, frontendAPI string }
+
+func newClerk() *clerkProvider {
+	pk, sk := os.Getenv("CLERK_PUBLISHABLE_KEY"), os.Getenv("CLERK_SECRET_KEY")
+	if pk == "" || sk == "" {
+		return nil
+	}
+	clerk.SetKey(sk)
+	// la publishable key è pk_test_|pk_live_ + base64("<frontend-api>$")
+	enc := pk[strings.LastIndex(pk, "_")+1:]
+	host, _ := base64.RawStdEncoding.DecodeString(strings.TrimRight(enc, "="))
+	return &clerkProvider{publishableKey: pk, frontendAPI: strings.TrimSuffix(string(host), "$")}
+}
+
+var clerkPage = template.Must(template.New("clerk").Parse(`<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Accedi</title></head>
+<body><div id="sign-in"></div>
+<script async crossorigin="anonymous" data-clerk-publishable-key="{{.PK}}"
+  src="https://{{.API}}/npm/@clerk/clerk-js@5/dist/clerk.browser.js"
+  onload="(async () => { await Clerk.load(); if (Clerk.user) { location.href = '/auth/clerk/callback'; return; }
+    Clerk.mountSignIn(document.getElementById('sign-in'), { forceRedirectUrl: '/auth/clerk/callback' }); })()"></script>
+</body></html>`))
+
+func (p *clerkProvider) Begin(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	clerkPage.Execute(w, map[string]string{"PK": p.publishableKey, "API": p.frontendAPI})
+}
+
+func (p *clerkProvider) Finish(r *http.Request) (Identity, error) {
+	c, err := r.Cookie("__session")
+	if err != nil {
+		return Identity{}, ErrOAuthState
+	}
+	claims, err := jwt.Verify(r.Context(), &jwt.VerifyParams{Token: c.Value})
+	if err != nil {
+		return Identity{}, err
+	}
+	u, err := user.Get(r.Context(), claims.Subject)
+	if err != nil {
+		return Identity{}, err
+	}
+	id := Identity{Provider: "clerk", Subject: u.ID}
+	for _, e := range u.EmailAddresses {
+		if u.PrimaryEmailAddressID != nil && e.ID == *u.PrimaryEmailAddressID {
+			id.Email = e.EmailAddress
+			id.EmailVerified = e.Verification != nil && e.Verification.Status == "verified"
+		}
+	}
+	return id, nil
+}

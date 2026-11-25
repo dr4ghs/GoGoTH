@@ -1,0 +1,11 @@
+package static
+
+import "embed"
+
+//go:embed css/output.css // [!css]
+//go:embed css // [css]
+//go:embed js // [vendored]
+//go:embed js // [npmlibs]
+//go:embed js // [cdn][ts]
+//go:embed js // [cdn][js]
+var FS embed.FS
