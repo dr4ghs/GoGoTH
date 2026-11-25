@@ -1,6 +1,6 @@
 ---
 name: standard
-description: Preset /go-goth:standard: progetto GoTTH fullstack con core fisso (stdlib, PostgreSQL + sqlc + golang-migrate, sessioni + login, Tailwind standalone, TypeScript + webpack) e domande solo sul resto (logger, static, auth esterna, tooling, Docker...); con -y nessuna domanda (slog, HTMX/Alpine vendored, air, justfile, Dockerfile + compose). Usala quando l'utente vuole un progetto Go web 'standard' o completo.
+description: Preset /go-goth:standard: progetto GoTTH fullstack con core fisso (stdlib, PostgreSQL + sqlc + golang-migrate, sessioni, Tailwind standalone, TypeScript + webpack) e domande solo sul resto (logger, static, tooling, Docker...); con -y nessuna domanda (slog, HTMX/Alpine vendored, air, justfile, Dockerfile + compose). Usala quando l'utente vuole un progetto Go web 'standard' o completo.
 argument-hint: "[nome] [module-path] [chiave=valore...] [-y]"
 ---
 

@@ -1,6 +1,6 @@
 # Progetto API JSON go-goth (`type=api`)
 
-Niente templ, HTMX, Alpine, CSS, `web/`. Restano: router, logger, DB, sqlc, migrazioni, Redis, CSRF (`CrossOriginProtection` protegge anche le API chiamate da browser con cookie), `VERSION`/`/healthz`, test, task runner, air, Docker in `deploy/`.
+Niente templ, HTMX, Alpine, CSS, `web/`. Restano: `net/http` ServeMux, logger, DB, sqlc, migrazioni, Redis, CSRF (`CrossOriginProtection` protegge anche le API chiamate da browser con cookie), `VERSION`/`/healthz`, test, task runner, air, Docker in `deploy/`.
 
 ## Struttura
 ```
@@ -45,7 +45,23 @@ up:
 down:
     docker compose -f deploy/docker-compose.yml down
 ```
-Senza sqlc `generate` sparisce. Senza compose spariscono `up`/`down`. `.air.toml`: come `templates.md` §6 ma `pre_cmd = ["sqlc generate"]` e `include_ext = ["go", "sql"]`.
+Senza sqlc `generate` sparisce. Senza compose spariscono `up`/`down`. `.air.toml` (verificato):
+```toml
+root = "."
+tmp_dir = "tmp"
+
+[build]
+  pre_cmd = ["sqlc generate"]
+  cmd = "go build -ldflags \"-X main.version=$(cat VERSION)-dev\" -o ./tmp/main ./cmd/server"
+  bin = "./tmp/main"
+  include_ext = ["go", "sql"]
+  exclude_dir = ["tmp", "bin", "internal/store"]
+  delay = 200
+
+[misc]
+  clean_on_exit = true
+```
+Senza sqlc togli `pre_cmd`. In `Dockerfile.dockerignore` le righe di `web/static/...` non servono.
 
 `deploy/Dockerfile`: lo stesso di `templates.md` §7 (stesso `Dockerfile.dockerignore` e compose con `name:` e `context: ..`) senza download di Tailwind, senza `templ generate` né build CSS; resta `CGO_ENABLED=0 go build -ldflags="-s -w -X main.version=$(cat VERSION)"`. Il codice sqlc è committato.
 

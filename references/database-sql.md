@@ -42,7 +42,7 @@ CREATE TABLE notes (
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 ```
-Con sessioni su DB e login aggiungi `sessions` e `users` dalla stessa migrazione (tabelle in `sessions.md`).
+Con sessioni su DB aggiungi `sessions` dalla stessa migrazione (`sessions.md` §1); con auth esterna anche `users` e `identities` (`oauth.md` §1).
 
 ---
 
@@ -237,7 +237,7 @@ Resta su `database/sql` (nessun `sql_package`): `store.New(conn)` accetta il `*s
 
 ## 4. Wiring
 
-`internal/handlers/handlers.go`:
+`internal/handlers/handlers.go` (web; con sessioni e login `New` riceve anche `sm` e `a`, `sessions.md` §3; tipo API: `New(q *store.Queries)` di `api.md`):
 ```go
 type Handler struct {
 	db *sql.DB
@@ -246,7 +246,7 @@ type Handler struct {
 
 func New(db *sql.DB) *Handler { return &Handler{db: db, q: store.New(db)} }
 ```
-`cmd/server/main.go`, prima del router:
+`cmd/server/main.go`, prima del mux:
 ```go
 	conn, err := db.Open(context.Background(), getenv("DATABASE_URL", "<DSN default>"))
 	if err != nil {
@@ -256,7 +256,6 @@ func New(db *sql.DB) *Handler { return &Handler{db: db, q: store.New(db)} }
 	defer conn.Close()
 	h := handlers.New(conn)
 ```
-(echo: `e.Logger.Fatal(err)` invece di slog + Exit.)
 
 Test: gli handler demo non usano il DB, quindi `handlers.New(nil)` basta. Se un test serve il DB: SQLite → `db.Open(ctx, "file:"+filepath.Join(t.TempDir(), "test.db"))`; Postgres → `DATABASE_URL` da env e `t.Skip` se assente.
 
@@ -273,6 +272,7 @@ services:
   app:
     build: { context: .., dockerfile: deploy/Dockerfile }
     ports: ["8080:8080"]
+    env_file: [{ path: ../.env, required: false }]
     environment:
       DATABASE_URL: "file:/data/{{NAME}}.db?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)"
     volumes: [data:/data]
@@ -286,6 +286,7 @@ services:
   app:
     build: { context: .., dockerfile: deploy/Dockerfile }
     ports: ["8080:8080"]
+    env_file: [{ path: ../.env, required: false }]
     environment:
       DATABASE_URL: "postgres://app:app@db:5432/{{NAME}}?sslmode=disable"
     depends_on:
@@ -312,6 +313,7 @@ services:
   app:
     build: { context: .., dockerfile: deploy/Dockerfile }
     ports: ["8080:8080"]
+    env_file: [{ path: ../.env, required: false }]
     environment:
       DATABASE_URL: "app:app@tcp(db:3306)/{{NAME}}?parseTime=true&multiStatements=true"
     depends_on:

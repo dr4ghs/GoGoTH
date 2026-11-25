@@ -1,6 +1,10 @@
 # Template core go-goth
 
-Placeholder: `{{MODULE}}` module path, `{{NAME}}` nome progetto, `{{HTMX_VERSION}}`, `{{ALPINE_VERSION}}`, `{{TAILWIND_VERSION}}` (con la `v`, es. `v4.3.5`), `{{GO_VERSION}}` (major.minor da `go version`).
+Placeholder (in tutti i reference):
+- progetto: `{{MODULE}}` module path, `{{NAME}}` nome, `{{VERSION}}` versione app;
+- `{{GO_VERSION}}`: la versione Go scelta, major.minor (locale da `go version`, oppure quella richiesta);
+- versioni asset (SKILL.md §6): `{{HTMX_VERSION}}`, `{{ALPINE_VERSION}}`, `{{TAILWIND_VERSION}}` e `{{DAISYUI_VERSION}}` con la `v` (es. `v4.3.5`), `{{SASS_VERSION}}` senza `v`;
+- npm (webpack): `{{TS_LOADER_VERSION}}`, `{{TYPESCRIPT_VERSION}}`, `{{WEBPACK_VERSION}}`, `{{WEBPACK_CLI_VERSION}}`.
 Le sezioni marcate **[variante]** vanno scelte in base al questionario. DB, sessioni e UI estendono questi file: vedi `database-sql.md` (o `database-nosql.md`), `sessions.md`, `oauth.md`, `ui.md`.
 
 Layout: frontend in `web/` (`web/views`, `web/static`, `web/src`, `web/scss`, `web/components`), backend in `internal/`, Docker in `deploy/`. Import Go: `{{MODULE}}/web/views`, `{{MODULE}}/web/static`.
@@ -10,7 +14,7 @@ Layout: frontend in `web/` (`web/views`, `web/static`, `web/src`, `web/scss`, `w
 0.1 Logger (`internal/logger`)
 1. web/static/ — embed / disk / hybrid, CSS, JS
 2. web/views/ — templ
-3. Handlers, main (per router), CSRF
+3. Handlers, main, CSRF
 4. Test
 5. Task runner (Makefile, Taskfile, justfile)
 6. air
@@ -23,15 +27,15 @@ Layout: frontend in `web/` (`web/views`, `web/static`, `web/src`, `web/scss`, `w
 
 File `VERSION` in radice, una riga: `{{VERSION}}`. È l'unica fonte: task runner, air e Dockerfile la leggono e la iniettano con `-ldflags "-X main.version=..."`.
 
-In `cmd/server/main.go`, per ogni router:
+In `cmd/server/main.go`:
 ```go
 var version = "dev" // sovrascritta da -ldflags "-X main.version=..."
 ```
 e all'avvio `slog.Info("listening", "addr", addr, "version", version)`.
 
 Route `/healthz`: funzione `healthz` definita in `main.go` accanto a `getenv` (non serve altro stato):
-Registrala nello stesso router, prima delle altre route.
-- stdlib: `mux.HandleFunc("GET /healthz", healthz)`; chi: `r.Get("/healthz", healthz)`; echo: `e.GET("/healthz", echo.WrapHandler(http.HandlerFunc(healthz)))`
+Registrala nel mux, prima delle altre route.
+`mux.HandleFunc("GET /healthz", healthz)` (già nel `main` di §3).
 ```go
 func healthz(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
@@ -212,8 +216,6 @@ func Setup() (*log.Logger, func() error) {
 ### [variante Other] logger scelto dall'utente
 Stessa forma: `Setup()` legge le tre env, scrive su stdout + lumberjack con `LOG_FILE`, e collega slog con l'handler slog del logger se esiste (cercalo su pkg.go.dev). Se non esiste, dillo all'utente: o il codice generato usa il logger nativo al posto di `slog.*`, o si scrive un piccolo `slog.Handler`.
 
-echo: `middleware.Logger()` scrive con il suo formato su stdout, non passa da `internal/logger`.
-
 ---
 
 ## 1. web/static/
@@ -233,8 +235,7 @@ Gli asset generati non esistono in un clone pulito: `go build` fallisce con `pat
 
 ### [variante static=disk]
 Niente `static.go`: il server legge `STATIC_DIR` (default `web/static`, relativo alla cartella da cui parte). Nelle route di §3 usa il file server di disco al posto di `static.FS`:
-- stdlib / chi: `http.StripPrefix("/static/", http.FileServer(http.Dir(getenv("STATIC_DIR", "web/static"))))`
-- echo: `e.Static("/static", getenv("STATIC_DIR", "web/static"))`
+`http.StripPrefix("/static/", http.FileServer(http.Dir(getenv("STATIC_DIR", "web/static"))))`
 e togli l'import di `{{MODULE}}/web/static`. Nel Dockerfile copia gli asset accanto al binario (§7). Viene servita tutta la cartella, sorgenti come `input.css` compresi: niente segreti in `web/static`.
 
 ### [variante static=hybrid] (verificato)
@@ -267,7 +268,7 @@ import "os"
 // FS: asset letti da disco con -tags dev (air), senza ricompilare per CSS/JS.
 var FS = os.DirFS("web/static")
 ```
-Pattern `//go:embed` come nella variante embed. Le route di §3 non cambiano (`http.FileServerFS` ed `e.StaticFS` accettano `fs.FS`). air: §6.
+Pattern `//go:embed` come nella variante embed. Le route di §3 non cambiano (`http.FileServerFS` accetta `fs.FS`). air: §6.
 
 ### web/static/css/input.css
 ```css
@@ -308,6 +309,7 @@ templ Layout(title string) {
 	</html>
 }
 ```
+Con TS/JS aggiungi dopo i due script `<script src="/static/js/app.js" defer></script>` (`frontend.md` §3; con JS libs npm è l'unico script).
 **[variante CDN]** sostituisci i due `<script>` con:
 ```templ
 			<script src="https://cdn.jsdelivr.net/npm/htmx.org@{{HTMX_VERSION}}/dist/htmx.min.js" defer></script>
@@ -349,7 +351,7 @@ Con sessioni `Home` riceve le visite, con login anche `Layout` cambia: vedi `ses
 
 Con DB `Handler` riceve `*sql.DB` (`database-sql.md` (o `database-nosql.md`)), con sessioni anche `*scs.SessionManager` (`sessions.md`).
 
-### [variante stdlib / chi] internal/handlers/handlers.go
+### internal/handlers/handlers.go
 ```go
 package handlers
 
@@ -382,11 +384,12 @@ func render(w http.ResponseWriter, r *http.Request, c templ.Component) {
 }
 ```
 
-### [variante stdlib] cmd/server/main.go
+### cmd/server/main.go (verificato)
 ```go
 package main
 
 import (
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"os"
@@ -396,6 +399,8 @@ import (
 	"{{MODULE}}/web/static"
 )
 
+var version = "dev" // sovrascritta da -ldflags "-X main.version=..."
+
 func main() {
 	closeLog := logger.Setup() // zerolog/zap/charm: _, closeLog := logger.Setup()
 	defer closeLog()
@@ -404,6 +409,7 @@ func main() {
 	h := handlers.New()
 
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", healthz)
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static.FS))) // static=disk: §1
 	mux.HandleFunc("GET /{$}", h.Home)
 	mux.HandleFunc("POST /clicked", h.Clicked)
@@ -411,11 +417,16 @@ func main() {
 	// CrossOriginProtection: blocca POST/PUT/DELETE cross-origin (CSRF) via Sec-Fetch-Site/Origin.
 	handler := http.NewCrossOriginProtection().Handler(mux)
 
-	slog.Info("listening", "addr", addr)
+	slog.Info("listening", "addr", addr, "version", version)
 	if err := http.ListenAndServe(addr, handler); err != nil {
 		slog.Error("server", "err", err)
 		os.Exit(1)
 	}
+}
+
+func healthz(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{"status": "ok", "version": version})
 }
 
 func getenv(k, def string) string {
@@ -425,89 +436,13 @@ func getenv(k, def string) string {
 	return def
 }
 ```
-
-### [variante chi] cmd/server/main.go
-`go get github.com/go-chi/chi/v5`. Come stdlib, ma:
-```go
-	r := chi.NewRouter()
-	r.Use(middleware.Logger, middleware.Recoverer)
-	r.Handle("/static/*", http.StripPrefix("/static/", http.FileServerFS(static.FS)))
-	r.Get("/", h.Home)
-	r.Post("/clicked", h.Clicked)
-
-	handler := http.NewCrossOriginProtection().Handler(r)
-	// ... http.ListenAndServe(addr, handler)
-```
-import `github.com/go-chi/chi/v5` e `github.com/go-chi/chi/v5/middleware`. Route protette: `r.With(mw).Get(...)`.
-
-### [variante echo] internal/handlers/handlers.go
-`go get github.com/labstack/echo/v4`.
-```go
-package handlers
-
-import (
-	"github.com/a-h/templ"
-	"github.com/labstack/echo/v4"
-
-	"{{MODULE}}/web/views"
-)
-
-type Handler struct{}
-
-func New() *Handler { return &Handler{} }
-
-func (h *Handler) Home(c echo.Context) error    { return render(c, views.Home()) }
-func (h *Handler) Clicked(c echo.Context) error { return render(c, views.Clicked()) }
-
-func render(c echo.Context, cmp templ.Component) error {
-	c.Response().Header().Set(echo.HeaderContentType, echo.MIMETextHTMLCharsetUTF8)
-	return cmp.Render(c.Request().Context(), c.Response())
-}
-```
-
-### [variante echo] cmd/server/main.go
-```go
-package main
-
-import (
-	"net/http"
-	"os"
-
-	"github.com/labstack/echo/v4"
-	"github.com/labstack/echo/v4/middleware"
-
-	"{{MODULE}}/internal/handlers"
-	"{{MODULE}}/internal/logger"
-	"{{MODULE}}/web/static"
-)
-
-func main() {
-	closeLog := logger.Setup() // zerolog/zap/charm: _, closeLog := logger.Setup()
-	defer closeLog()
-
-	addr := ":" + getenv("PORT", "8080")
-	h := handlers.New()
-
-	e := echo.New()
-	e.HideBanner = true
-	// CrossOriginProtection: blocca POST/PUT/DELETE cross-origin (CSRF) via Sec-Fetch-Site/Origin.
-	e.Use(echo.WrapMiddleware(http.NewCrossOriginProtection().Handler))
-	e.Use(middleware.Logger(), middleware.Recover())
-	e.StaticFS("/static", static.FS) // static=disk: §1
-	e.GET("/", h.Home)
-	e.POST("/clicked", h.Clicked)
-
-	e.Logger.Fatal(e.Start(addr))
-}
-
-// getenv come nella variante stdlib
-```
+Route protette: `mux.Handle("GET /x", mw(http.HandlerFunc(h.X)))`.
 
 ---
 
 ## 4. Test
 
-### [variante stdlib / chi] internal/handlers/handlers_test.go
+### internal/handlers/handlers_test.go
 ```go
 package handlers_test
 
@@ -538,40 +473,7 @@ func TestRoutes(t *testing.T) {
 }
 ```
 
-### [variante echo] internal/handlers/handlers_test.go
-```go
-package handlers_test
-
-import (
-	"net/http"
-	"net/http/httptest"
-	"strings"
-	"testing"
-
-	"github.com/labstack/echo/v4"
-
-	"{{MODULE}}/internal/handlers"
-)
-
-func TestRoutes(t *testing.T) {
-	h := handlers.New()
-	e := echo.New()
-	e.GET("/", h.Home)
-	e.POST("/clicked", h.Clicked)
-
-	for _, tc := range []struct{ method, path, want string }{
-		{"GET", "/", "hx-post=\"/clicked\""},
-		{"POST", "/clicked", "HTMX"},
-	} {
-		rec := httptest.NewRecorder()
-		e.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, nil))
-		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), tc.want) {
-			t.Errorf("%s %s = %d, body: %s", tc.method, tc.path, rec.Code, rec.Body)
-		}
-	}
-}
-```
-Con sessioni ogni handler va avvolto in `sm.LoadAndSave(tc.fn).ServeHTTP(...)` (senza, `GetInt` va in panic: "no session data in context"); costruzione: `handlers.New(nil, sm)` con sessioni, `handlers.New(nil, sm, a)` con login (vedi `sessions.md` §5).
+Con sessioni ogni handler va avvolto in `sm.LoadAndSave(tc.fn).ServeHTTP(...)` (senza, `GetInt` va in panic: "no session data in context"). Costruzione secondo la firma di `handlers.New` (`sessions.md` §3): `New(sm)` senza DB, `New(nil, sm)` con DB, più `a` con login.
 
 ---
 
@@ -586,7 +488,12 @@ Ogni variante ha: `tools`, `templ`, `css`, `generate`, `build`, `run`, `test`, `
 - Con TS/JS: target `js` in `generate` (comando in `frontend.md`). SCSS / CSS puro: `css` cambia o sparisce (`frontend.md`).
 - Senza air: `dev` = `run` (con `static=hybrid`: `go run -tags dev ...`).
 - Con sqlc: target `sqlc` (`sqlc generate`) in testa a `generate`.
-- npm: `tools` = `npm install`, niente download del binario.
+- npm: `tools` = `test -d node_modules || npm install` (Taskfile: `sources: [package.json]`), niente download del binario. `package.json` per Tailwind npm senza webpack (verificato):
+  ```json
+  { "private": true, "devDependencies": { "tailwindcss": "{{TAILWIND_VERSION senza v}}", "@tailwindcss/cli": "{{TAILWIND_VERSION senza v}}" } }
+  ```
+  Con webpack unisci queste devDependencies a quelle di `frontend.md` §5. Il comando CSS (`npx @tailwindcss/cli ...`) va anche nel `pre_cmd` di air.
+- Senza nessun tool da scaricare (CSS puro + esbuild/nessun bundler): niente target `tools`, e `dev` non dipende da `tools`.
 - daisyUI standalone: `tools` scarica anche i file `.mjs` (vedi `ui.md`).
 - Con compose: target `up` (`docker compose -f deploy/docker-compose.yml up -d --build`) e `down` (`docker compose -f deploy/docker-compose.yml down`). Solo Dockerfile: target `docker` (`docker build -f deploy/Dockerfile -t {{NAME}} .`).
 
@@ -829,7 +736,9 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile
     ports: ["8080:8080"]
+    env_file: [{ path: ../.env, required: false }] # LOGIN_*, OAuth, LOG_*: dalla .env della radice se c'è
 ```
+- `env_file` con `required: false` (Compose ≥ 2.24): senza `.env` il servizio parte lo stesso. Va messo in ogni compose (anche quelli con DB di `database-sql.md` / `database-nosql.md`); le variabili in `environment:` hanno la precedenza.
 - `name:` è obbligatorio: senza, il nome del progetto compose è quello della cartella (`deploy`), uguale per tutti i progetti, e container e volumi collidono.
 - I path relativi (`context`, `env_file`, bind mount) partono da `deploy/`: `context: ..`; `dockerfile` è relativo al contesto. Un `env_file` della radice è `../.env`.
 - Comandi: `docker compose -f deploy/docker-compose.yml ...` (target `up`/`down` del task runner). Non aggiungere `--project-directory .`: sposterebbe la base dei path relativi e `context: ..` uscirebbe dal progetto.
@@ -851,7 +760,7 @@ logs/
 ```
 (`logs/` copre anche i file ruotati da lumberjack, es. `app-2026-11-25T10-00-00.000.log.gz`.)
 Con SQLite aggiungi `*.db`, `*.db-shm`, `*.db-wal`. Con daisyUI standalone `web/static/css/daisyui*.mjs`. Con TS/JS `web/static/js/app.js`. SCSS standalone: il binario sta già in `bin/`.
-I file `*_templ.go`, `internal/store/`, `web/components/`, `web/utils/` si committano: dopo un clone basta generare il CSS.
+I file `*_templ.go`, `internal/store/`, `web/components/`, `web/utils/` si committano: dopo un clone basta il target `generate` (CSS e, con TS/JS, `app.js`).
 
 ### .env.example
 ```

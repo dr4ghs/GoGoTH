@@ -49,15 +49,21 @@ func Connect(ctx context.Context, uri, name string) (*mongo.Client, *mongo.Datab
 }
 
 func ensureIndexes(ctx context.Context, database *mongo.Database) error {
-	// solo con login: email unica
-	_, err := database.Collection("users").Indexes().CreateOne(ctx, mongo.IndexModel{
+	// solo con auth esterna (oauth.md): email unica e identità uniche
+	if _, err := database.Collection("users").Indexes().CreateOne(ctx, mongo.IndexModel{
 		Keys:    bson.D{{Key: "email", Value: 1}},
+		Options: options.Index().SetUnique(true),
+	}); err != nil {
+		return err
+	}
+	_, err := database.Collection("identities").Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys:    bson.D{{Key: "provider", Value: 1}, {Key: "subject", Value: 1}},
 		Options: options.Index().SetUnique(true),
 	})
 	return err
 }
 ```
-Senza login `ensureIndexes` non serve: crea solo ciò che il progetto usa.
+Senza auth esterna `ensureIndexes` non serve: toglila (e l'import di `bson`), crea solo ciò che il progetto usa.
 
 ### Wiring
 `Handler` riceve `*mongo.Database`. In main:
@@ -164,7 +170,7 @@ func Open(ctx context.Context, url string) (*redis.Client, error) {
 	return client, nil
 }
 ```
-In main: `rdb, err := cache.Open(ctx, getenv("REDIS_URL", "redis://localhost:6379/0"))`, `defer rdb.Close()`; `Handler` riceve `rdb` per la cache.
+In main: `rdb, err := cache.Open(ctx, getenv("REDIS_URL", "redis://localhost:6379/0"))`, `defer rdb.Close()`. La demo non usa una cache: con sessioni Redis è lo store (sotto), senza sessioni la connessione viene solo aperta e verificata all'avvio. Non passare `rdb` all'`Handler` finché nessun handler lo usa.
 Con sessioni, Redis è lo store: `go get github.com/alexedwards/scs/goredisstore`, `sm.Store = goredisstore.New(rdb)` (in quel caso niente tabella/collection `sessions` nel DB principale).
 Aggiungi `REDIS_URL` a `.env.example`.
 
@@ -210,6 +216,7 @@ services:
   app:
     build: { context: .., dockerfile: deploy/Dockerfile }
     ports: ["8080:8080"]
+    env_file: [{ path: ../.env, required: false }]
     environment:
       MONGODB_URI: "mongodb://db:27017"
       REDIS_URL: "redis://redis:6379/0"
@@ -246,5 +253,5 @@ Per supportare un nuovo DB servono, nell'ordine:
 3. Variabile d'ambiente (`<MOTORE>_URL`/`_URI`) con default locale, in `.env.example`.
 4. Servizio compose con healthcheck.
 5. Store sessioni: uno di `scs` se esiste per il driver attuale, altrimenti uno custom come `MongoStore` (interfaccia `Find`/`Commit`/`Delete`).
-6. Login: implementazione di `auth.UserStore` (`sessions.md`).
+6. Auth esterna: implementazione di `auth.UserStore` e `auth.IdentityStore` (`oauth.md` §5).
 7. Una riga di verifica nello smoke test e un progetto di prova.

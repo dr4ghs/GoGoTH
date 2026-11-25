@@ -34,7 +34,7 @@ body { margin: 0; min-height: 100vh; font-family: system-ui, sans-serif; backgro
 ```
 home: `<main class="container">`, `<h1>`, pulsanti `class="btn btn-primary"` / `class="btn btn-secondary"`, frammento `Clicked` con `class="msg"`.
 
-Con login (views di `sessions.md` §4, che usano classi daisyUI): sostituisci con `nav`, `form.card`, `.alert`, `.input` e aggiungi:
+Con login (views di `sessions.md` §4, che usano classi Tailwind): sostituisci con `nav`, `form.card`, `.alert`, `.input` e aggiungi:
 ```css
 nav { display: flex; align-items: center; gap: .5rem; padding: .75rem 1rem; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .1); }
 nav .brand { font-weight: 700; margin-right: auto; color: inherit; text-decoration: none; }
@@ -108,6 +108,7 @@ declare const Alpine: { version: string };
 ```
 Layout: dopo gli script di HTMX/Alpine, `<script src="/static/js/app.js" defer></script>`.
 Output `web/static/js/app.js`: in `.gitignore`, embedded con il resto di `web/static/js`. Con JS libs CDN, `web/static/static.go` deve comunque includere `js` (c'è `app.js`).
+JS senza bundler (`bundler=none`, verificato): il comando `js` copia il sorgente, `cp web/src/app.js web/static/js/app.js`. Va nel target `generate`, nel `pre_cmd` di air e nel `RUN` del Dockerfile prima di `go build`.
 
 ---
 
@@ -217,7 +218,7 @@ Il Dockerfile (`deploy/Dockerfile`, contesto = radice) replica la pipeline:
   COPY webpack.config.js tsconfig.json ./
   RUN npx webpack --mode production
   ```
-  (Tailwind npm: `COPY web ./web` copre già views e CSS; aggiungi il comando CSS.) Nello stage `build`, dopo `COPY . .`: `COPY --from=assets /src/web/static/js/app.js web/static/js/app.js` (e `output.css` se generato lì). Gli htmx/alpine vendored arrivano con `COPY . .`.
+  Con `lang=js` non c'è `tsconfig.json`: `COPY webpack.config.js ./`. (Tailwind npm: `COPY web ./web` copre già views e CSS; aggiungi il comando CSS.) Nello stage `build`, dopo `COPY . .`: `COPY --from=assets /src/web/static/js/app.js web/static/js/app.js` (e `output.css` se generato lì). Gli htmx/alpine vendored arrivano con `COPY . .`.
   Esempio completo verificato (webpack + CSS puro):
   ```dockerfile
   FROM node:lts-slim AS assets
@@ -243,5 +244,12 @@ Il Dockerfile (`deploy/Dockerfile`, contesto = radice) replica la pipeline:
   ENTRYPOINT ["/app"]
   ```
   Con Tailwind standalone aggiungi nello stage `build` il download del binario e il comando CSS (`templates.md` §7).
-- **SCSS**: nello stage `build`, scarica Dart Sass `linux-$(arch)` come Tailwind e lancia il comando `css`.
+- **SCSS** (verificato): nello stage `build`, al posto del download di Tailwind:
+  ```dockerfile
+  ARG SASS_VERSION={{SASS_VERSION}}
+  ARG TARGETARCH
+  RUN curl -sSfL "https://github.com/sass/dart-sass/releases/download/${SASS_VERSION}/dart-sass-${SASS_VERSION}-linux-$([ "$TARGETARCH" = arm64 ] && echo arm64 || echo x64).tar.gz" | tar -xz -C /opt
+  ```
+  e nel `RUN` di build `/opt/dart-sass/sass --no-source-map --style=compressed web/scss/app.scss web/static/css/output.css` al posto del comando Tailwind.
+  air: `<comando CSS>` di `templates.md` §6 è `bin/dart-sass/sass --no-source-map --style=compressed web/scss/app.scss web/static/css/output.css` (serve prima il target `tools`).
 - **CSS puro**: niente.

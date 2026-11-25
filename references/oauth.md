@@ -1,6 +1,6 @@
 # Auth esterna go-goth (`oauth=...`)
 
-Si aggiunge sopra il login email/password di `sessions.md` (richiede `sessions=login`): stessa tabella `users`, stessa sessione, in più una tabella `identities (provider, subject, user_id)`. Ogni provider ha due route: `GET /auth/{provider}` (manda al provider) e `GET /auth/{provider}/callback` (ritorno). Il login esterno chiama lo stesso `auth.Login` del login con password.
+Si aggiunge sopra il login demo di `sessions.md` §4 (richiede `sessions=login`) e **richiede un DB**: tabelle `users (id, email)` e `identities (provider, subject, user_id)`, stessa sessione. Ogni provider ha due route: `GET /auth/{provider}` (manda al provider) e `GET /auth/{provider}/callback` (ritorno). Il login esterno chiama lo stesso `auth.Login` del login demo; la pagina `/login` mostra un pulsante per provider.
 
 | `oauth=` | Libreria | Env |
 |---|---|---|
@@ -34,10 +34,16 @@ Verificato: compilazione di tutto il codice, collegamento identità su SQLite, f
 
 ## 1. Tabelle
 
-Nella migrazione iniziale, dopo `users`. Con auth esterna `users.password_hash` diventa **nullable** (utenti senza password); `Authenticate` con hash vuoto fallisce già con `ErrInvalidCredentials`.
+Nella migrazione iniziale. `users` contiene solo gli utenti arrivati da un provider esterno (il login demo non usa il DB).
 
 SQLite (verificato):
 ```sql
+CREATE TABLE users (
+    id INTEGER PRIMARY KEY,
+    email TEXT NOT NULL UNIQUE,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE TABLE identities (
     provider TEXT NOT NULL,
     subject TEXT NOT NULL,
@@ -45,19 +51,20 @@ CREATE TABLE identities (
     PRIMARY KEY (provider, subject)
 );
 ```
-PostgreSQL: `user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE`. MySQL/MariaDB: `provider VARCHAR(32)`, `subject VARCHAR(255)`, `user_id BIGINT`. DROP nel Down.
+PostgreSQL: `users.id BIGSERIAL PRIMARY KEY`, `created_at TIMESTAMPTZ ... DEFAULT now()`, `identities.user_id BIGINT`. MySQL/MariaDB: `users.id BIGINT AUTO_INCREMENT PRIMARY KEY`, `email VARCHAR(255)`, `provider VARCHAR(32)`, `subject VARCHAR(255)`, `user_id BIGINT`. DROP nel Down (prima `identities`).
 
 ---
 
 ## 2. internal/auth/auth.go: identità
 
-Allo struct `Auth` di `sessions.md` aggiungi due campi:
+Allo struct `Auth` di `sessions.md` §4 aggiungi tre campi:
 ```go
 type Auth struct {
-	users     UserStore
-	sm        *scs.SessionManager
-	ids       IdentityStore
-	Providers map[string]Provider
+	email, password string
+	sm              *scs.SessionManager
+	users           UserStore
+	ids             IdentityStore
+	Providers       map[string]Provider
 }
 ```
 e, in `internal/auth/oauth.go` (inizio file):
@@ -76,6 +83,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/alexedwards/scs/v2"
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -86,7 +94,14 @@ import (
 var (
 	ErrOAuthState      = errors.New("stato OAuth non valido")
 	ErrUnverifiedEmail = errors.New("il provider non ha verificato l'email")
+	ErrUserNotFound    = errors.New("utente non trovato")
 )
+
+// UserStore: utenti locali creati dal login esterno.
+type UserStore interface {
+	CreateUser(ctx context.Context, email string) (id string, err error)
+	UserByEmail(ctx context.Context, email string) (id string, err error) // ErrUserNotFound se manca
+}
 
 // Identity è l'utente restituito da un provider esterno.
 type Identity struct {
@@ -107,8 +122,8 @@ type IdentityStore interface {
 }
 
 // WithOAuth abilita i login esterni.
-func (a *Auth) WithOAuth(ids IdentityStore, providers map[string]Provider) *Auth {
-	a.ids, a.Providers = ids, providers
+func (a *Auth) WithOAuth(users UserStore, ids IdentityStore, providers map[string]Provider) *Auth {
+	a.users, a.ids, a.Providers = users, ids, providers
 	return a
 }
 
@@ -124,10 +139,10 @@ func (a *Auth) UserForIdentity(ctx context.Context, id Identity) (string, error)
 	if id.Email == "" || !id.EmailVerified {
 		return "", ErrUnverifiedEmail
 	}
-	email := normalize(id.Email)
-	uid, _, err = a.users.UserByEmail(ctx, email)
+	email := strings.ToLower(strings.TrimSpace(id.Email))
+	uid, err = a.users.UserByEmail(ctx, email)
 	if errors.Is(err, ErrUserNotFound) {
-		uid, err = a.users.CreateUser(ctx, email, nil) // nessuna password: solo login esterno
+		uid, err = a.users.CreateUser(ctx, email)
 	}
 	if err != nil {
 		return "", err
@@ -147,9 +162,9 @@ type oauthProvider struct {
 	name       string
 	sm         *scs.SessionManager
 	cfg        *oauth2.Config
-	verifier   *oidc.IDTokenVerifier                                     // nil per GitHub
+	verifier   *oidc.IDTokenVerifier                                       // nil per GitHub
 	profile    func(ctx context.Context, c *http.Client) (Identity, error) // solo GitHub
-	trustEmail bool                                                      // provider che non manda email_verified (Microsoft)
+	trustEmail bool                                                        // provider che non manda email_verified (Microsoft)
 }
 
 func (p *oauthProvider) Begin(w http.ResponseWriter, r *http.Request) {
@@ -436,9 +451,36 @@ Clerk JS è caricato dal dominio Clerk: con una CSP va permesso `https://<fronte
 
 ## 5. Store
 
-### SQL: in internal/auth/sqlusers.go (verificato con SQLite)
-`SQLUsers` implementa anche `IdentityStore`:
+### SQL: internal/auth/sqlusers.go (verificato con SQLite e PostgreSQL)
+`SQLUsers` implementa `UserStore` e `IdentityStore` con `database/sql` diretto (anche con sqlc: sono 4 query fisse).
 ```go
+package auth
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strconv"
+)
+
+type SQLUsers struct{ DB *sql.DB }
+
+func (s SQLUsers) CreateUser(ctx context.Context, email string) (string, error) {
+	var id int64
+	err := s.DB.QueryRowContext(ctx,
+		`INSERT INTO users (email) VALUES (?) RETURNING id`, email).Scan(&id) // [PostgreSQL] $1
+	return strconv.FormatInt(id, 10), err
+}
+
+func (s SQLUsers) UserByEmail(ctx context.Context, email string) (string, error) {
+	var id int64
+	err := s.DB.QueryRowContext(ctx, `SELECT id FROM users WHERE email = ?`, email).Scan(&id) // [PostgreSQL] $1
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrUserNotFound
+	}
+	return strconv.FormatInt(id, 10), err
+}
+
 func (s SQLUsers) UserByIdentity(ctx context.Context, provider, subject string) (string, error) {
 	var id int64
 	err := s.DB.QueryRowContext(ctx,
@@ -459,12 +501,67 @@ func (s SQLUsers) CreateIdentity(ctx context.Context, userID, provider, subject 
 	return err
 }
 ```
-`CreateUser` riceve `hash == nil` per gli utenti esterni: con la colonna nullable funziona senza modifiche.
+MySQL/MariaDB, niente RETURNING in `CreateUser`:
+```go
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO users (email) VALUES (?)`, email)
+	if err != nil {
+		return "", err
+	}
+	id, err := res.LastInsertId()
+	return strconv.FormatInt(id, 10), err
+```
 
-### MongoDB: in internal/auth/mongousers.go
-Collection `identities` con indice unique su `{provider: 1, subject: 1}` (creato in `db.Connect` come quello su `users.email`). `MongoUsers` riceve anche `I *mongo.Collection`:
-- `UserByIdentity`: `FindOne(ctx, bson.M{"provider": p, "subject": s})` → `user_id` (string hex); `mongo.ErrNoDocuments` → `ErrUserNotFound`
-- `CreateIdentity`: `InsertOne(ctx, bson.M{"provider": p, "subject": s, "user_id": userID})`
+### MongoDB: internal/auth/mongousers.go
+Collection `users` con indice unique su `email` e `identities` con indice unique su `{provider: 1, subject: 1}`, creati in `db.Connect` come gli altri indici (`database-nosql.md` §1).
+```go
+package auth
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+)
+
+type MongoUsers struct{ Users, Identities *mongo.Collection }
+
+func (s MongoUsers) CreateUser(ctx context.Context, email string) (string, error) {
+	res, err := s.Users.InsertOne(ctx, bson.M{"email": email, "created_at": time.Now()})
+	if err != nil {
+		return "", err
+	}
+	return res.InsertedID.(bson.ObjectID).Hex(), nil
+}
+
+func (s MongoUsers) UserByEmail(ctx context.Context, email string) (string, error) {
+	var u struct {
+		ID bson.ObjectID `bson:"_id"`
+	}
+	err := s.Users.FindOne(ctx, bson.M{"email": email}).Decode(&u)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return "", ErrUserNotFound
+	}
+	return u.ID.Hex(), err
+}
+
+func (s MongoUsers) UserByIdentity(ctx context.Context, provider, subject string) (string, error) {
+	var i struct {
+		UserID string `bson:"user_id"`
+	}
+	err := s.Identities.FindOne(ctx, bson.M{"provider": provider, "subject": subject}).Decode(&i)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return "", ErrUserNotFound
+	}
+	return i.UserID, err
+}
+
+func (s MongoUsers) CreateIdentity(ctx context.Context, userID, provider, subject string) error {
+	_, err := s.Identities.InsertOne(ctx, bson.M{"provider": provider, "subject": subject, "user_id": userID})
+	return err
+}
+```
 
 ---
 
@@ -511,37 +608,24 @@ func (h *Handler) OAuthCallback(w http.ResponseWriter, r *http.Request) {
 	h.loginAndRedirect(w, r, id)
 }
 ```
-- chi: `chi.URLParam(r, "provider")` al posto di `r.PathValue("provider")`.
-- echo: handler `func(c echo.Context) error` con `c.Param("provider")`, `p.Begin(c.Response(), c.Request())` e `p.Finish(c.Request())`, stessi rami con `render(c, status, ...)` e `echo.NewHTTPError`.
-- Le altre chiamate a `views.AuthForm` di `sessions.md` §4 ricevono anche `h.auth.ProviderNames()`.
-
-### Route
-- stdlib: `mux.HandleFunc("GET /auth/{provider}", h.OAuthBegin)` e `mux.HandleFunc("GET /auth/{provider}/callback", h.OAuthCallback)`
-- chi: `r.Get("/auth/{provider}", h.OAuthBegin)` e `r.Get("/auth/{provider}/callback", h.OAuthCallback)`
-- echo: `e.GET("/auth/:provider", h.OAuthBegin)` e `e.GET("/auth/:provider/callback", h.OAuthCallback)`
-
-Sono GET: `CrossOriginProtection` le lascia passare. Il cookie di sessione scs è `SameSite=Lax`, quindi arriva anche sul redirect di ritorno dal provider.
-
-### web/views/auth.templ
-`AuthForm` riceve i provider e, sotto il form, mostra un pulsante per ciascuno (classi daisyUI; con Tailwind puro, CSS o shadcn-templ usa la tabella di `sessions.md` §4):
-```templ
-templ AuthForm(title, action, email, errMsg string, providers []string) {
-	@Layout(title, false) {
-		<main class="mx-auto max-w-sm space-y-4 p-8">
-			<form method="post" action={ templ.SafeURL(action) } class="card bg-base-100 shadow">
-				<!-- contenuto come in sessions.md §4 -->
-			</form>
-			if len(providers) > 0 {
-				<div class="flex flex-col gap-2">
-					for _, p := range providers {
-						<a href={ templ.SafeURL("/auth/" + p) } class="btn btn-outline">Accedi con { p }</a>
-					}
-				</div>
-			}
-		</main>
+In `loginForm` (`sessions.md` §4) passa i provider e mostra l'avviso "login non configurato" solo se non ci sono nemmeno provider esterni:
+```go
+func (h *Handler) loginForm(w http.ResponseWriter, r *http.Request, status int, email, msg string) {
+	providers := h.auth.ProviderNames()
+	if msg == "" && !h.auth.Enabled() && len(providers) == 0 {
+		msg = auth.ErrLoginDisabled.Error()
 	}
+	render(w, r, status, views.AuthForm("Accedi", "/login", email, msg, providers))
 }
 ```
+`AuthForm` (`sessions.md` §4) mostra già un pulsante per provider.
+
+### Route
+```go
+	mux.HandleFunc("GET /auth/{provider}", h.OAuthBegin)
+	mux.HandleFunc("GET /auth/{provider}/callback", h.OAuthCallback)
+```
+Sono GET: `CrossOriginProtection` le lascia passare. Il cookie di sessione scs è `SameSite=Lax`, quindi arriva anche sul redirect di ritorno dal provider.
 
 ---
 
@@ -550,9 +634,10 @@ templ AuthForm(title, action, email, errMsg string, providers []string) {
 Dopo `auth.New`:
 ```go
 	base := getenv("OAUTH_REDIRECT_BASE", "http://localhost:8080")
-	a := auth.New(auth.SQLUsers{DB: conn}, sm).WithOAuth(auth.SQLUsers{DB: conn}, auth.LoadProviders(context.Background(), sm, base))
+	users := auth.SQLUsers{DB: conn} // Mongo: auth.MongoUsers{Users: mdb.Collection("users"), Identities: mdb.Collection("identities")}
+	a := auth.New(sm).WithOAuth(users, users, auth.LoadProviders(context.Background(), sm, base))
 ```
-(Mongo: `auth.MongoUsers{...}` per entrambi.) Nessun provider configurato non è un errore: la pagina di login non mostra pulsanti.
+Nessun provider configurato non è un errore: la pagina di login non mostra pulsanti.
 
 `.env.example`, solo i provider scelti:
 ```
@@ -579,13 +664,13 @@ SUPABASE_PROVIDER=github
 CLERK_PUBLISHABLE_KEY=
 CLERK_SECRET_KEY=
 ```
-In compose passa le stesse variabili ad `app` con `env_file: [{ path: ../.env, required: false }]` (path relativo a `deploy/`; `required: false` evita l'errore se `.env` non esiste, Compose ≥ 2.24). Il README spiega dove creare l'app OAuth di ogni provider e quale callback registrare.
+In compose le variabili arrivano ad `app` con l'`env_file` opzionale di `templates.md` §7. Il README spiega dove creare l'app OAuth di ogni provider e quale callback registrare.
 
 ---
 
 ## 8. Test
 
 In `internal/auth/oauth_test.go` (package `auth`, verificato):
-- `UserForIdentity` con uno store finto in memoria: email non verificata → `ErrUnverifiedEmail`; email verificata di un utente esistente → stesso ID (collegamento); seconda volta → trovato per identità; email nuova → utente creato.
+- `UserForIdentity` con uno store finto in memoria (implementa `UserStore` e `IdentityStore`): email non verificata → `ErrUnverifiedEmail`; email verificata di un utente esistente → stesso ID (collegamento); seconda volta → trovato per identità; email nuova → utente creato.
 - Con GitHub (o un provider OAuth2 senza discovery): `Begin` dietro `sm.LoadAndSave` → 302 con `state` e `code_challenge_method=S256`; callback con `state` sbagliato o senza sessione → `ErrOAuthState` (400).
 - Provider OIDC: niente test unitario sulla discovery (serve rete); si vede nello smoke test.

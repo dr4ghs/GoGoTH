@@ -2,7 +2,7 @@
 
 ## daisyUI (verificato con Tailwind standalone)
 
-Versione: tag dell'ultima release di `saadeghi/daisyui` (vedi SKILL.md §5), es. `v5.8.2`.
+Versione: tag dell'ultima release di `saadeghi/daisyui` (vedi SKILL.md §6), es. `v5.8.2`.
 
 ### Tailwind standalone
 Il plugin è un file `.mjs` accanto a `input.css`. Nel target `tools` del task runner:
@@ -15,7 +15,7 @@ web/static/css/daisyui.mjs:
 	curl -sSfLo web/static/css/daisyui.mjs https://github.com/saadeghi/daisyui/releases/download/$(DAISYUI_VERSION)/daisyui.mjs
 	curl -sSfLo web/static/css/daisyui-theme.mjs https://github.com/saadeghi/daisyui/releases/download/$(DAISYUI_VERSION)/daisyui-theme.mjs
 ```
-(Taskfile/justfile: stessi due `curl`, con `status:` / `test -f` per non riscaricarli.)
+(Taskfile/justfile: stessi due `curl`, con `status:` / `test -f` per non riscaricarli. Taskfile: aggiungi `test -f web/static/css/daisyui.mjs` allo `status:` di `tools`, altrimenti Task salta il download se il binario Tailwind c'è già.)
 `.gitignore`: `web/static/css/daisyui*.mjs`. `deploy/Dockerfile`: stessi `curl` prima della build CSS.
 
 ### Tailwind npm
@@ -36,7 +36,7 @@ Classi daisyUI al posto di quelle Tailwind della home base:
 
 ---
 
-## shadcn-templ (ex templUI; verificato con Tailwind npm + echo)
+## shadcn-templ (ex templUI; verificato con Tailwind npm)
 
 Componenti templ copiati nel progetto (stile shadcn/ui). Modulo CLI: `github.com/axadrn/shadcn-templ/v2`. Richiede Tailwind ≥ 4.1 e rete (scarica dal registry `shadcn-templ.com`).
 

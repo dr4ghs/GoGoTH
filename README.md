@@ -20,20 +20,22 @@ Plugin per [Claude Code](https://claude.com/claude-code) che crea un nuovo proge
 /go-goth:api app -y
 ```
 
-Un preset fissa il core (tipo, router, database, sessioni, CSS, linguaggio, bundler) e chiede il resto; con `-y` usa i valori del preset.
+Un preset fissa il core (tipo, database, accesso al DB, migrazioni, sessioni, CSS, linguaggio, bundler) e chiede il resto; con `-y` usa i valori del preset.
 
 | Preset | Core |
 |---|---|
-| `standard` | stdlib, PostgreSQL + sqlc + golang-migrate, sessioni + login, Tailwind, TypeScript + webpack |
-| `minimal` | stdlib, niente DB né sessioni, Tailwind, TypeScript + esbuild (senza Node) |
-| `api` | API JSON, stdlib, PostgreSQL + sqlc + golang-migrate |
+| `standard` | PostgreSQL + sqlc + golang-migrate, sessioni, Tailwind, TypeScript + webpack |
+| `minimal` | niente DB né sessioni, Tailwind, TypeScript + esbuild (senza Node) |
+| `api` | API JSON, PostgreSQL + sqlc + golang-migrate |
+
+La skill genera solo il bootstrap: wiring delle scelte e una demo minima che prova che funzionano, non un'applicazione.
 
 ## Scelte disponibili
 
-- **Router**: net/http, chi, echo
+- **Router**: sempre `net/http` stdlib (`ServeMux`); un altro router si adotta dopo, fuori dalla skill
 - **Logger**: slog, zerolog, zap, charm; schermo + file con rotazione (`LOG_FILE`)
 - **Database**: PostgreSQL, SQLite, MySQL/MariaDB, MongoDB, Redis; sqlc o database/sql; goose, golang-migrate o schema all'avvio
-- **Sessioni e login**: scs, login email/password, auth esterna (Google, GitHub, Microsoft, Auth0, Keycloak, Clerk, Supabase, OIDC generico)
+- **Sessioni e login**: scs, login demo (un utente da env), auth esterna con DB (Google, GitHub, Microsoft, Auth0, Keycloak, Clerk, Supabase, OIDC generico)
 - **Frontend**: Tailwind (standalone o npm), daisyUI, shadcn-templ, SCSS, CSS puro; TypeScript o JavaScript; esbuild, webpack o niente
 - **Asset statici**: embed nel binario, da disco, ibrido
 - **Tooling**: air, Makefile / Taskfile / justfile, Dockerfile e compose
