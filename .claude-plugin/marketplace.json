@@ -1,0 +1,13 @@
+{
+  "name": "go-goth",
+  "owner": {
+    "name": "dr4ghs"
+  },
+  "plugins": [
+    {
+      "name": "go-goth",
+      "source": "./",
+      "description": "Bootstrap di progetti Go web (GoTTH: Go + templ + HTMX + Alpine.js + Tailwind) e API JSON."
+    }
+  ]
+}
