@@ -1,247 +1,225 @@
 ---
 name: go-goth
-description: Bootstrap di un nuovo progetto Go web con stack GoTTH (Go + templ + HTMX + Alpine.js + TailwindCSS) o di un'API JSON, su net/http stdlib. Fa un questionario (nome, module, logger, database SQL/NoSQL, sqlc, migrazioni, sessioni/login demo, auth esterna OAuth/OIDC, CSS/SCSS/Tailwind, TS/JS, bundler, static embed/disco, tooling, Docker), genera la struttura (web/ frontend, internal/ backend, deploy/ Docker) e verifica che compili, passi i test e risponda. Accetta risposte come argomenti (nome, module, chiave=valore, preset=, -y per i default). Usala con /go-goth o quando l'utente chiede di creare/inizializzare/scaffoldare un progetto Go con templ, HTMX, Alpine o Tailwind, anche se non dice "GoTTH". Preset (core fisso, domande sul resto, -y per nessuna domanda): /go-goth:standard, /go-goth:minimal, /go-goth:api.
-argument-hint: "[nome] [module-path] [preset=...] [chiave=valore...] [-y]"
+description: Bootstraps a new Go web project on the GoTTH stack (Go + templ + HTMX + Alpine.js + TailwindCSS), or a JSON API, on stdlib net/http. Runs a questionnaire (name, module, logger, SQL/NoSQL database, sqlc, migrations, sessions/demo login, external OAuth/OIDC auth, CSS/SCSS/Tailwind, TS/JS, bundler, static files from disk/embedded/hybrid, task runners, Docker), generates the layout (web/ frontend, internal/ backend, deploy/ Docker) and checks that it builds, passes its tests and responds. Accepts answers as arguments (name, module, key=value, preset=standard|minimal|api, -y for no questions). Use it with /go-goth or when the user asks to create/initialize/scaffold a Go project with templ, HTMX, Alpine or Tailwind, even if they don't say "GoTTH".
+argument-hint: "[name] [module-path] [preset=...] [key=value...] [-y]"
 ---
 
-# go-goth: bootstrap progetti GoTTH
+# go-goth: bootstrap GoTTH projects
 
-Argomenti: `$ARGUMENTS`
+Arguments: `$ARGUMENTS`
 
-Obiettivo: un progetto minimo che compila, si avvia e mostra una pagina dove HTMX, Alpine e il CSS funzionano davvero (o, per un'API, risponde JSON). Ogni scelta del questionario produce solo il wiring e una demo minima che prova che funziona. Niente funzionalità applicative né codice "per dopo": l'utente costruirà sopra.
+Goal: a minimal project that builds, starts and serves a page where HTMX, Alpine and the CSS actually work (or, for an API, answers JSON). Each choice produces only the wiring and a minimal demo proving it works. No application features and no code "for later".
 
-Router: sempre `net/http` stdlib (`http.ServeMux`), nessuna domanda. Se l'utente chiede chi, echo o altro, rispondi che la skill genera solo stdlib e che il router si cambia dopo, fuori dalla skill.
+Talk to the user in their language.
 
-Parla con l'utente nella sua lingua.
+Flow: arguments (§1) → name and folder (§2) → questionnaire (§3) → prerequisites (§5) → versions (§6) → files (§7) → setup and verification (§8) → report (§9).
 
-## Reference
+## References
 
-Leggi solo quelli che servono per le scelte fatte (sono nella cartella `references/` accanto a questo file):
+In `references/` next to this file. Read only the ones needed for the choices made:
 
-| File | Quando |
+| File | When |
 |---|---|
-| `templates.md` | sempre: versione, logger, static (embed/disk/hybrid), views, handlers e main, CSRF, healthz, test, task runner, air, Docker in `deploy/`, `.gitignore`, `.env.example` |
-| `frontend.md` | progetto web: CSS puro / SCSS, TS/JS, esbuild, webpack, JS libs via npm |
-| `ui.md` | UI daisyUI o shadcn-templ |
-| `database-sql.md` | PostgreSQL, SQLite, MySQL/MariaDB: driver, migrazioni, sqlc, compose |
-| `database-nosql.md` | MongoDB, Redis; checklist per aggiungere altri motori |
-| `sessions.md` | sessioni scs (store per ogni DB) e login demo |
-| `oauth.md` | auth esterna (`oauth` ≠ `none`) |
-| `api.md` | tipo progetto API JSON |
+| `templates.md` | always: placeholders, version, logger, static, views, handlers and main, tests, task runners, air, Docker, `.gitignore`, `.env.example`, versions |
+| `frontend.md` | web: plain CSS / SCSS, TS/JS, esbuild, webpack, JS libs via npm |
+| `ui.md` | daisyUI or shadcn-templ |
+| `database-sql.md` | PostgreSQL, SQLite, MySQL/MariaDB, credentials, compatible engines |
+| `database-nosql.md` | MongoDB, Redis, other engines |
+| `sessions.md` | scs sessions and demo login |
+| `oauth.md` | external auth (`oauth` ≠ `none`) |
+| `api.md` | JSON API type |
 
-## 1. Argomenti
+## 1. Arguments
 
-Formato: `nome [module-path] [chiave=valore...] [-y]`. Nome e module si possono dare anche come `name=` e `module=` (il primo argomento senza `=` è il nome, il secondo il module). Le chiavi date non vengono chieste. Con `-y` (o `--yes`) tutto ciò che manca prende il valore del preset o, senza preset, il **(Consigliato)**, e non si fa nessuna domanda. Valori non validi: dillo e chiedi solo quelli.
+Format: `name [module-path] [key=value...] [-y]`. Name and module can also be `name=` and `module=` (the first argument without `=` is the name, the second the module). Keys already given are not asked. Invalid values: say so and ask only for those.
 
-| Chiave | Valori |
+`-y` (or `--yes`): every missing key takes the preset value or, without a preset, the (Recommended) option of §3; no question. Even with `-y` the skill stops and asks only about:
+- a combination that is not valid (e.g. `ui=daisyui` with `css=scss`, `bundler=none` with `lang=ts`, `oauth` without login or DB);
+- `bundler=webpack` (or Tailwind npm, npm JS libs) with Node missing;
+- `static=hybrid` without `static_embed`.
+
+Only fallback: `-y` without a name uses `<preset>-app` (without a preset `app`), said in the report.
+
+| Key | Values |
 |---|---|
-| `name` | nome progetto (cartella `./<nome>`) |
-| `module` | module path Go |
-| `preset` | `standard` · `minimal` · `api` (vedi §1.1) |
+| `name` | project name (folder `./<name>`) |
+| `module` | Go module path |
+| `preset` | `standard` · `minimal` · `api` (§1.1) |
 | `type` | `web` · `api` |
-| `version` | semver app, es. `0.1.0` |
+| `version` | app semver, e.g. `0.1.0` |
 | `go` | `local` · `latest` · `X.Y` |
 | `logger` | `slog` · `zerolog` · `zap` · `charm` |
-| `db` | `none` · `postgres` · `sqlite` · `mysql` · `mongo` |
+| `db` | `none` · `postgres` · `sqlite` · `mysql` · `mongo` · another engine by name (`database-sql.md` §6) |
+| `db_name`, `db_user`, `db_password` | DB credentials, default `<name>` (`database-sql.md` §1) |
 | `redis` | `yes` · `no` |
-| `access` | `sqlc` · `sql` |
-| `migrations` | `goose` · `golang-migrate` · `none` |
-| `sessions` | `none` · `sessions` · `login` |
-| `oauth` | `none` · lista con virgole di `google` · `github` · `microsoft` · `auth0` · `keycloak` · `clerk` · `supabase` · `oidc` |
-| `css` | `tailwind` (standalone) · `tailwind-npm` · `scss` · `css` |
-| `ui` | `none` · `daisyui` · `shadcn` |
-| `lang` | `ts` · `js` |
-| `bundler` | `esbuild` · `webpack` · `none` |
-| `jslibs` | `vendored` · `cdn` · `npm` |
-| `static` | `embed` · `disk` · `hybrid` |
 | `air` | `yes` · `no` |
-| `runner` | `make` · `task` · `just` |
+| `access` | `sqlc` · `sql` |
+| `migrations` | `golang-migrate` · `goose` · `none` |
+| `sessions` | `none` · `sessions` · `login` |
+| `oauth` | `none` · comma-separated `google` · `github` · `microsoft` · `auth0` · `keycloak` · `clerk` · `supabase` · `oidc` |
+| `css` | `tailwind` (standalone) · `tailwind-npm` · `scss` · `css` |
+| `lang` | `ts` · `js` |
+| `static` | `disk` · `embed` · `hybrid` |
+| `ui` | `none` · `daisyui` · `shadcn` |
+| `bundler` | `webpack` · `esbuild` · `none` |
+| `static_embed` | hybrid: comma-separated `css` (CSS + JS) · `img` · `fonts` · `docs` · any folder path |
+| `runner` | one or more, comma-separated: `just` · `make` · `task` |
 | `docker` | `none` · `dockerfile` · `compose` |
+| `jslibs` | `vendored` · `cdn` · `npm` |
+| `static_dirs` | extra folders, comma-separated `<path>:embed` or `<path>:disk` |
 
-### 1.1 Preset
+### 1.1 Presets
 
-`preset=<x>` fissa il **core** del progetto: `type`, `db`, `access`, `migrations`, `sessions`, `css`, `lang`, `bundler`. Le chiavi date dall'utente sovrascrivono il core. Tutte le altre domande si fanno lo stesso: nome e module se mancano, `version`, `go`, `redis`, `logger`, `static`, `ui`, `jslibs`, `air`, `runner`, `docker`, `oauth`. Il valore suggerito dal preset diventa l'opzione **(Consigliato)** al posto di quello delle tabelle in §3. Con `-y` non si chiede nulla e valgono i valori del preset.
+`preset=<x>` fixes the **core**; keys given by the user override it. Everything else is asked as usual, with the preset's suggested value as the (Recommended) option.
 
-| Preset | Core | Suggeriti (domande) |
+| Preset | Core | Suggested |
 |---|---|---|
-| `standard` | `type=web db=postgres access=sqlc migrations=golang-migrate sessions=sessions css=tailwind lang=ts bundler=webpack` | `version=0.0.1 go=local redis=no logger=slog static=embed ui=none jslibs=vendored air=yes runner=just docker=compose` |
-| `minimal` | `type=web db=none sessions=none css=tailwind lang=ts bundler=esbuild` | `version=0.0.1 go=local redis=no logger=slog static=embed ui=none jslibs=vendored air=yes runner=just docker=dockerfile` |
-| `api` | `type=api db=postgres access=sqlc migrations=golang-migrate` | `version=0.0.1 go=local redis=no logger=slog air=yes runner=just docker=compose` |
+| `standard` | `type=web db=postgres access=sqlc migrations=golang-migrate sessions=sessions css=tailwind lang=ts bundler=webpack` | `version=0.0.1 logger=slog redis=no air=yes static=disk ui=none jslibs=vendored runner=just docker=compose` |
+| `minimal` | `type=web db=none sessions=none css=tailwind lang=ts bundler=esbuild` | `version=0.0.1 logger=slog redis=no air=yes static=disk ui=none jslibs=vendored runner=just docker=dockerfile` |
+| `api` | `type=api db=postgres access=sqlc migrations=golang-migrate` | `version=0.0.1 logger=slog redis=no air=yes runner=just docker=compose` |
 
-`/go-goth:standard`, `/go-goth:minimal` e `/go-goth:api` equivalgono a `/go-goth preset=<x>` con gli stessi argomenti.
-`standard` con `bundler=webpack` richiede Node: se manca, dillo e proponi `bundler=esbuild`, non cambiarlo da solo.
+## 2. Name, folder
 
-## 2. Nome, cartella
+- Name: first argument or `name=`; otherwise ask in chat (free text) before the questionnaire.
+- The target folder is `./<name>`. If it exists and is not empty, stop and ask: never overwrite the user's files.
 
-- Nome: primo argomento o `name=`. Altrimenti chiedilo in chat (testo libero), prima del questionario. Con `-y` senza nome usa `<preset>-app` (senza preset: `app`) e dillo nel report.
-- La cartella di destinazione è `./<nome>`. Se esiste e non è vuota, fermati e chiedi: non sovrascrivere mai file dell'utente.
+## 3. Questionnaire
 
-## 3. Questionario
+`AskUserQuestion`, only for what is missing. Rules:
+- max 4 questions per call, max 4 options per question, the (Recommended) option first;
+- a call never holds a question that depends on another question of the same call: dependent questions go in a later call;
+- skip questions that don't apply;
+- "Other" (free text): go along with it if reasonable, adapt the closest reference and offer to add it to the skill.
 
-Usa `AskUserQuestion` solo per ciò che non è già negli argomenti. Max 4 domande per chiamata e max 4 opzioni per domanda. Metti per prima l'opzione consigliata con "(Consigliato)". Salta le domande che non si applicano. Se l'utente risponde con un'opzione non prevista ("Other"), assecondala se è ragionevole, adatta i template più vicini e poi proponi di aggiungerla alla skill.
+**C1 – project**
 
-**Giro 0 – progetto**
-
-| Header | Opzioni |
+| Header | Options |
 |---|---|
-| Module | `github.com/<utente>/<nome>` (Consigliato) · `gitlab.com/<utente>/<nome>` · `<nome>` |
-| Versione | 0.1.0 (Consigliato) · 0.0.1 · 1.0.0 |
-| Go | locale, da `go version` (Consigliato) · ultima stabile · penultima minor |
-| Tipo | Web GoTTH (Consigliato) · API JSON (niente frontend: salta giro 3, JS libs e Static) |
+| Module | `github.com/<user>/<name>` (Recommended) · `gitlab.com/<user>/<name>` · `<name>` |
+| Version | 0.1.0 (Recommended) · 0.0.1 · 1.0.0 |
+| Go | local, from `go version` (Recommended) · latest stable · previous minor |
+| Type | GoTTH web (Recommended) · JSON API |
 
-`<utente>`: il primo che risponde fra `gh api user -q .login`, `git config github.user` e `git config user.name` (quest'ultimo solo se senza spazi). Se nessuno risponde, l'opzione consigliata è `<nome>` e lo dici. Con `-y` il module è l'opzione (Consigliato).
+`<user>`: the first that answers among `gh api user -q .login`, `git config github.user`, `git config user.name` (only without spaces). None → recommend `<name>` and say so.
 
-**Giro 1 – backend**
+**C2 – backend**
 
-| Header | Opzioni | Quando |
+| Header | Options | When |
 |---|---|---|
-| Logger | `log/slog` (Consigliato) · zerolog · zap · charm (`charmbracelet/log`) | sempre; charm solo con Go ≥ 1.26. "Other": il logger scelto dall'utente, adatta `internal/logger` (`templates.md` §0.1) |
-| Database | Nessuno · PostgreSQL (Consigliato) · SQLite · Altro… | sempre |
-| Redis | No (Consigliato) · Sì (cache + store sessioni) | sempre |
-| Docker | Dockerfile + compose (Consigliato) · Solo Dockerfile · Nessuno | sempre |
+| Logger | `log/slog` (Recommended) · zerolog · zap · charm | always; charm only with Go ≥ 1.26 |
+| Database | PostgreSQL (Recommended) · SQLite · None · Other… | always |
+| Redis | No (Recommended) · Yes (cache + session store) | always |
+| Hot reload | air (Recommended) · No | always |
 
-"Altro…" → domanda singola: MySQL/MariaDB · MongoDB.
+Database "Other…" → one question: MySQL/MariaDB · MongoDB (free text → `database-sql.md` §6).
 
-**Giro 2 – dati**
+**C3 – data**
 
-| Header | Opzioni | Quando |
+| Header | Options | When |
 |---|---|---|
-| Accesso DB | `sqlc` (Consigliato) · `database/sql` | DB SQL |
-| Migrazioni | goose (Consigliato) · golang-migrate · Nessuna (schema all'avvio) | DB SQL (MongoDB: indici creati all'avvio, nessuna domanda) |
-| Sessioni | Nessuna (Consigliato) · Sessioni (`scs`) · Sessioni + login demo | web |
-| Auth esterna | No (Consigliato) · Sì | web con login e DB; chiedila dopo Sessioni, in una chiamata a parte |
+| DB credentials | Default: name, user, password = `<name>` (Recommended) · Customize | a DB and `db_*` not all given; SQLite: file `<name>.db` (Recommended) · Customize |
+| DB access | `sqlc` (Recommended) · `database/sql` | SQL DB |
+| Migrations | golang-migrate (Recommended) · goose · None (schema at startup) | SQL DB |
+| Sessions | None (Recommended) · Sessions (`scs`) · Sessions + demo login | web |
 
-Il login demo è un solo utente da env (`LOGIN_EMAIL`/`LOGIN_PASSWORD`, `sessions.md` §4): prova sessione e route protetta, niente registrazione né tabella utenti.
+Customize → ask the values in chat (rules in `database-sql.md` §1).
 
-Se l'auth esterna è "Sì", chiedi il tipo: Social · Servizio gestito · OIDC generico (issuer URL). Poi, secondo il tipo, una domanda multiSelect:
-- Social: Google · GitHub · Microsoft
-- Servizio gestito: Auth0 · Keycloak · Clerk · Supabase
-- OIDC generico: nessuna sotto-domanda (`oidc`)
+**C4 – external auth** (web with login and a DB): No (Recommended) · Yes → kind: Social · Managed service · Generic OIDC → providers (multiSelect): Social = Google · GitHub · Microsoft; Managed = Auth0 · Keycloak · Clerk · Supabase; OIDC = `oidc`. Result: `oauth=<list>`.
 
-Il risultato è `oauth=<lista>`. Se `oauth` ≠ `none` (anche da argomenti) ma manca `sessions=login` o un DB, dillo e chiedi cosa cambiare.
+**C5 – frontend** (web)
 
-**Giro 3 – frontend** (solo web)
+| Header | Options |
+|---|---|
+| CSS | Tailwind standalone (Recommended) · Tailwind npm · SCSS (Dart Sass) · Plain CSS |
+| Language | TypeScript (Recommended) · JavaScript |
+| Static | from disk (Recommended) · embedded in the binary · hybrid (chosen file types embedded, the rest from disk) |
 
-| Header | Opzioni | Quando |
+**C6 – frontend 2** (web)
+
+| Header | Options | When |
 |---|---|---|
-| CSS | Tailwind standalone (Consigliato) · Tailwind npm · SCSS (Dart Sass) · CSS puro | sempre |
-| UI | Tailwind puro (Consigliato) · daisyUI · shadcn-templ | solo con Tailwind |
-| Linguaggio | TypeScript (Consigliato) · JavaScript | sempre |
-| Bundler | esbuild (Consigliato, `go tool`, niente Node) · webpack · Nessuno | "Nessuno" solo con JavaScript |
+| UI | Plain Tailwind (Recommended) · daisyUI · shadcn-templ | Tailwind |
+| Bundler | webpack (Recommended, Node) · esbuild (`go tool`, no Node) · None | None only with JavaScript |
+| Embedded types | CSS + JS · Images/icons · Fonts · Documents (PDF, Markdown) | hybrid; **multiSelect**; "Other": folder paths |
 
-**Giro 4 – tooling**
+**C7 – tooling**
 
-| Header | Opzioni | Quando |
+| Header | Options | When |
 |---|---|---|
-| JS libs | Vendored in `web/static/js` (Consigliato) · CDN jsDelivr · npm nel bundle | web; "npm" solo con un bundler |
-| Static | embed nel binario (Consigliato) · da disco · ibrido (embed in prod, disco in dev) | web |
-| Hot reload | air (Consigliato) · No | sempre |
-| Task runner | Makefile (Consigliato) · Taskfile · justfile | sempre |
+| Task runner | justfile (Recommended) · Makefile · Taskfile | always; **multiSelect**, at least one |
+| Docker | Dockerfile + compose · Dockerfile only · None | always; (Recommended): compose with a DB server or Redis, otherwise Dockerfile only |
+| JS libs | Vendored in `web/static/js` (Recommended) · jsDelivr CDN · npm in the bundle | web; npm only with a bundler |
+| Extra folders | No (Recommended) · Yes | web |
 
-Ogni giro ha al massimo 4 domande e sta in una chiamata (Auth esterna a parte, perché dipende da Sessioni).
+Extra folders "Yes" → in chat one line per folder, `<path> embed|disk` (`templates.md` §1).
 
-Per aggiungere domande in futuro: una riga qui, la chiave nella tabella §1 (e in §1.1 se riguarda i preset) e la variante nel reference giusto.
+API type: C1, C2, C3 without Sessions, C7 with Task runner and Docker only.
 
-Dopo il questionario riassumi le scelte in una riga e procedi senza chiedere conferma.
+After the questionnaire summarize the choices in one line (including a static mode changed by the extra folders) and proceed without asking for confirmation.
 
-## 4. Sempre inclusi (nessuna domanda)
+## 4. Always included
 
-- **Router**: `net/http` stdlib.
-- **Protezione CSRF**: `http.NewCrossOriginProtection()` di net/http attorno al mux.
-- **Versione**: file `VERSION` (unica fonte), iniettata con `-ldflags "-X main.version=..."`, loggata all'avvio ed esposta su `GET /healthz`.
-- **Test**: `internal/handlers/handlers_test.go` con `httptest`.
-- **`.env`**: `.env.example` con le variabili lette dal server; all'avvio `godotenv.Load()` carica `.env` se c'è (`templates.md` §3). Il README dice `cp .env.example .env`.
-- **Demo hello world**: home, frammento HTMX e `GET /` dell'API mostrano "Hello, world!", letto dal DB con una query di prova se c'è un DB. Nessuna tabella demo.
+- Router: stdlib `net/http` `ServeMux`. Another router (chi, echo…): answer that the skill generates stdlib only, swappable later.
+- CSRF: `http.NewCrossOriginProtection()` around the mux.
+- Version: a variable in each task runner file, injected with `-ldflags`, logged and on `GET /healthz` (`templates.md` §0).
+- Build on the host: generate and Go build run outside Docker, the image only receives the artifacts; air is local only (`templates.md` §7).
+- `.env.example` + `godotenv` (`templates.md` §8). Tests with `httptest`.
+- Hello world: home page, HTMX fragment and API `GET /` show "Hello, world!", from the DB with a test query if there is one. No demo table.
 
-## 5. Prerequisiti
+## 5. Prerequisites
 
-Controlla prima di scrivere file, e dì all'utente cosa manca invece di andare avanti a metà:
-
-- `go version` ≥ 1.25 (≥ 1.26 con `logger=charm`; se la versione scelta è più vecchia, dillo e proponi un altro logger). Se l'utente sceglie una versione Go diversa dalla locale, va bene purché rispetti il minimo: imposta `go mod edit -go=X.Y` e l'immagine Docker `golang:X.Y-bookworm` (con `go=local`, `go mod init` scrive anche la patch, es. `1.27.4`: va bene, l'immagine `X.Y` è sempre l'ultima patch); con una versione più alta della locale Go scarica la toolchain (serve rete).
+Check before writing files; say what is missing instead of going ahead halfway:
+- `go version` ≥ 1.25 (≥ 1.26 with charm). Another Go version than the local one is fine if it meets the minimum (`go mod edit -go=X.Y`; newer than local downloads the toolchain).
 - `curl`, `tar`.
-- `node` + `npm` se: Tailwind npm, webpack, JS libs npm. shadcn-templ in sé non richiede Node (il CLI è un `go tool`), ma serve Tailwind ≥ 4.1.
-- `make` / `task` / `just` secondo il task runner. Se `task` manca: `go install github.com/go-task/task/v3/cmd/task@latest`.
-- `sqlc` se scelto: se manca, proponi `go install github.com/sqlc-dev/sqlc/cmd/sqlc@latest` (non va come `go tool`: dipendenze CGO).
-- `docker` solo per provare compose; se manca o il demone non gira, i file si generano lo stesso.
+- Node + npm with Tailwind npm, webpack or npm JS libs (shadcn-templ is a `go tool`, but needs Tailwind ≥ 4.1).
+- The chosen runners. Missing `task`: `go install github.com/go-task/task/v3/cmd/task@latest`. Missing `just` or `make`: the user installs it (package manager, `cargo install just`).
+- `sqlc` if chosen: `go install github.com/sqlc-dev/sqlc/cmd/sqlc@latest` (not a `go tool`: CGO).
+- `docker` with `docker ≠ none`: if missing or the daemon is down, the files are generated anyway and the Docker checks are skipped (say so).
 
-## 6. Versioni
+## 6. Versions
 
-Risolvi le versioni correnti al momento della generazione e scrivile fisse nei file (build riproducibili):
+Resolve current versions at generation time and pin them (`templates.md` §9). No network: ask the user instead of making up versions.
 
-```bash
-curl -s https://registry.npmjs.org/htmx.org/latest | grep -o '"version":"[^"]*"'
-curl -s https://registry.npmjs.org/alpinejs/latest | grep -o '"version":"[^"]*"'
-curl -s https://api.github.com/repos/tailwindlabs/tailwindcss/releases/latest | grep -o '"tag_name": *"[^"]*"'
-curl -s https://api.github.com/repos/saadeghi/daisyui/releases/latest | grep -o '"tag_name": *"[^"]*"'   # daisyUI
-curl -s https://api.github.com/repos/sass/dart-sass/releases/latest | grep -o '"tag_name": *"[^"]*"'    # SCSS
-curl -s 'https://go.dev/dl/?mode=json' | grep -o '"version": *"go[^"]*"' | head -1                     # go=latest
-```
-Pacchetti npm: `npm view <pkg> version`, tranne `typescript` con webpack: `npm view typescript@6 version` (TS 7 rompe ts-loader, vedi `frontend.md` §5). HTMX: resta sulla major 2.x salvo richiesta diversa. Se la rete non risponde, chiedi all'utente invece di inventare versioni.
+## 7. Files
 
-## 7. Struttura (web)
+Write the files from the references for the choices made, replacing the placeholders (`templates.md`, top) and keeping only the marked lines that apply (`templates.md` §3).
 
 ```
-<nome>/
-├── VERSION
+<name>/
 ├── cmd/server/main.go
-├── internal/                     # backend
-│   ├── handlers/handlers.go, handlers_test.go
-│   ├── logger/logger.go
-│   ├── db/                       # con DB: db.go (o mongo.go), migrations/ o schema.sql, queries.sql
-│   ├── store/                    # con sqlc: generato, committato
-│   ├── cache/redis.go            # con Redis
-│   └── auth/                     # con login: auth.go (+ oauth.go e users store con auth esterna)
-├── web/                          # frontend
-│   ├── views/*.templ
-│   ├── components/, utils/       # con shadcn-templ
-│   ├── src/app.ts|app.js         # sorgenti JS/TS (+ globals.d.ts con TS)
-│   ├── scss/app.scss             # con SCSS
-│   └── static/
-│       ├── static.go             # static=embed|hybrid (+ static_dev.go con hybrid)
-│       ├── css/                  # input.css (Tailwind) | app.css (CSS puro) | output.css (generato)
-│       └── js/                   # vendored htmx/alpine + app.js generato
-├── deploy/                       # con docker ≠ none
-│   ├── Dockerfile
-│   ├── Dockerfile.dockerignore
-│   └── docker-compose.yml        # con compose
-├── Makefile | Taskfile.yml | justfile
-├── .air.toml, sqlc.yaml, package.json, tsconfig.json, webpack.config.js, components.json   # secondo le scelte
-├── .env.example, .gitignore
-└── README.md                     # comandi principali, 10-20 righe
+├── internal/        handlers/, logger/, db/ (with a DB), store/ (sqlc, committed), cache/ (Redis), auth/ (login)
+├── web/             views/, components/ + utils/ (shadcn), src/ (frontend root: TS/JS, css/, scss/, npm configs, node_modules/), static/ (served files)
+├── deploy/          Dockerfile, Dockerfile.dockerignore, docker-compose.yml (with Docker)
+├── justfile | Makefile | Taskfile.yml   (one or more)
+├── .air.toml, sqlc.yaml, components.json   (depending on choices)
+└── .env.example, .gitignore, README.md   (README: main commands, 10-20 lines)
 ```
-Handler e route stanno in `internal/handlers`, non in `api/`: per golang-standards `api/` contiene le spec (OpenAPI, protobuf), da creare solo se il progetto ne ha una.
-API: vedi `api.md`.
+API: `api.md`.
 
-Sostituisci i placeholder (`templates.md`, inizio file) nei template.
+## 8. Setup and verification
 
-## 8. Setup e verifica
+In the project folder. "The runner" = `just` if chosen, otherwise the first chosen in the order just · make · task; the others have the same targets.
 
-Nella cartella del progetto, in questo ordine (gli asset embedded devono esistere prima di `go build`):
+1. `go mod init {{MODULE}}` (+ `go mod edit -go=X.Y` if needed).
+2. Go tools and dependencies: templ (`go get -tool github.com/a-h/templ/cmd/templ@latest` + `go get github.com/a-h/templ`; not for API), air and esbuild if chosen (`go get -tool`), `godotenv` and what the references list for the choices.
+3. Write the files (§7); vendored JS into `web/static/js/`.
+4. shadcn-templ: `init` + `add` (`ui.md`), after `web/src/css/input.css` is written.
+5. Runner `tools` if it exists (Tailwind/Dart Sass/daisyUI binaries, `npm --prefix web/src install`).
+6. Runner `generate` (sqlc, templ, CSS, JS).
+7. `go mod tidy && go vet ./... && go build ./... && go test ./...`
+8. Local smoke test:
+   - with a DB server or Redis: runner `db` (needs compose and a running Docker; otherwise skip the smoke test and say so);
+   - `cp .env.example .env` and in `.env` only: `PORT=<free port>`, `LOG_FILE=tmp/app.log`, with login `LOGIN_EMAIL`/`LOGIN_PASSWORD`, with OAuth fake credentials (`<P>_CLIENT_ID=test`);
+   - runner `build`, start `bin/app` in the background, save the PID (`$!`);
+   - `${CLAUDE_PLUGIN_ROOT}/scripts/smoke.sh http://localhost:<port> --version <version> --log-file tmp/app.log` plus the flags of the choices: `--api`, `--db`, `--sessions`, `--login EMAIL:PASS`, `--oauth p1,p2` (not Clerk/Supabase; OIDC providers need network: without it leave them out and say so). Answering on `<port>` proves `.env` is read;
+   - with a DB: `docker compose -f deploy/docker-compose.yml stop db`, `smoke.sh <url> --db-down`, start it again;
+   - `kill <PID>`.
+9. Docker (Docker running): compose → runner `up`, `smoke.sh http://localhost:8080` with the same flags (no `--log-file`, `--db-down`), runner `down`; Dockerfile only → runner `docker`.
+10. Runner `clean`: `bin/`, `tmp/` and the generated assets are gone.
+11. `git init` if available (no commit).
 
-1. `go mod init {{MODULE}}` (+ `go mod edit -go=X.Y` se versione Go diversa)
-2. `go get -tool github.com/a-h/templ/cmd/templ@latest` e `go get github.com/a-h/templ` (runtime importato dagli handler) (+ air, esbuild se scelti: `go get -tool ...@latest`; API: niente templ)
-3. `go get github.com/joho/godotenv` e le dipendenze di logger, DB, migrazioni, sessioni, OAuth, Redis (vedi reference)
-4. shadcn-templ: `init` + `add` (vedi `ui.md`), prima di scrivere le views
-5. scrivi i file; JS vendored: scaricali in `web/static/js/`
-6. tool frontend: target `tools` del task runner (Tailwind/Dart Sass/daisyUI) e/o `npm install`
-7. `sqlc generate` se sqlc
-8. target `generate` del task runner (templ, CSS, JS)
-9. `go mod tidy && go vet ./... && go build ./... && go test ./...`
-10. Smoke test (tipo API: quello di `api.md`): target `build` del task runner (crea `bin/app`), poi avvia `bin/app` in background su una porta libera (`PORT=...`), salva il PID (`$!`) per terminarlo dopo (non `pkill`), e con `curl` verifica:
-    - `GET /` → 200 con "Hello, world!", CSS e `app.js` → 200, `POST /clicked` → 200 col frammento con "Hello, world!"
-    - `GET /healthz` → 200 con la versione di `VERSION` (con DB anche `"db":"ok"`; DB fermato → 503)
-    - `.env`: una variabile messa solo in `.env` (es. `PORT`) viene letta
-    - `POST /clicked` con header `Sec-Fetch-Site: cross-site` → 403 (CSRF attivo)
-    - con sessioni: la home con lo stesso cookie jar conta le visite
-    - con login (avvia con `LOGIN_EMAIL`/`LOGIN_PASSWORD`): login giusto → 303 e `/account` 200; logout → `/account` 303 su `/login`; login sbagliato → 422
-    - con auth esterna: avvia con credenziali finte (`<P>_CLIENT_ID=test`), `GET /auth/<p>` → 302 verso il provider con `state` e `code_challenge`; `GET /auth/<p>/callback?state=x&code=y` → 400. I provider OIDC fanno discovery all'avvio: senza rete vengono saltati, dillo. Clerk e Supabase: niente smoke test senza chiavi reali.
-    - con `LOG_FILE=tmp/app.log`: il file contiene la riga `listening`
-    Poi termina il processo. Servizi esterni (PostgreSQL, MySQL, MongoDB, Redis): avviali con `docker compose -f deploy/docker-compose.yml up -d <servizi>` se c'è compose e Docker gira; altrimenti salta lo smoke test e dillo.
-11. Con compose e Docker attivo: target `up` del task runner (`docker compose -f deploy/docker-compose.yml up -d --build`), stesso smoke test sulla porta del container, poi target `down` (i volumi dei DB restano: `down -v` per ripartire da zero). Solo Dockerfile: `docker build -f deploy/Dockerfile .` deve passare.
-12. `git init` se `git` è disponibile (nessun commit).
+If a step fails, fix the cause and retry; don't declare the project ready until build, tests and smoke test pass.
 
-Se un passo fallisce, correggi la causa e riprova; non dichiarare il progetto pronto finché build, test e smoke test non passano.
+## 9. Final report
 
-## 9. Report finale
-
-Breve: scelte fatte, versioni fissate, comando per avviare (`make dev` / `task dev` / `just dev`), cosa non è stato verificato.
+Short: choices made, pinned versions, command to start (`just dev` / `make dev` / `task dev`), what was not verified.

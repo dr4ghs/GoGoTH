@@ -1,33 +1,33 @@
-# Sessioni e login demo go-goth
+# go-goth sessions and demo login
 
-`go get github.com/alexedwards/scs/v2`. Store secondo il DB (Redis, se scelto, ha la precedenza):
+`go get github.com/alexedwards/scs/v2`. Store depending on the DB (Redis, if chosen, takes precedence):
 
-| DB | Store | `go get` | Riga in main |
+| DB | Store | `go get` | Line in main |
 |---|---|---|---|
 | Redis (extra) | goredisstore | `github.com/alexedwards/scs/goredisstore` | `sm.Store = goredisstore.New(rdb)` |
-| Nessuno | memstore (default) | — | nessuna, con commento `shortcut:` |
+| None | memstore (default) | — | none, with a `shortcut:` comment |
 | SQLite | sqlite3store | `github.com/alexedwards/scs/sqlite3store` | `sm.Store = sqlite3store.New(conn)` |
 | PostgreSQL | postgresstore | `github.com/alexedwards/scs/postgresstore` | `sm.Store = postgresstore.New(conn)` |
 | MySQL/MariaDB | mysqlstore | `github.com/alexedwards/scs/mysqlstore` | `sm.Store = mysqlstore.New(conn)` |
-| MongoDB | `db.MongoStore` custom | — | vedi `database-nosql.md` §1 |
+| MongoDB | custom `db.MongoStore` | — | see `database-nosql.md` §1 |
 
-Gli store SQL accettano il `*sql.DB` (driver qualsiasi: con SQLite funziona con modernc, niente CGO nel binario).
-Il login è una **demo**: un solo utente da env, nessun DB richiesto. Prova sessione, rinnovo del token e route protetta; l'utente sostituirà `Authenticate` con il suo store utenti. Auth esterna (OAuth/OIDC, richiede un DB) si aggiunge sopra: `oauth.md`.
+SQL stores accept the `*sql.DB` (any driver: with SQLite it works with modernc, no CGO in the binary).
+The login is a **demo**: a single user from env, no DB required. It proves the session, token renewal and a protected route; the user will replace `Authenticate` with their own user store. External auth (OAuth/OIDC, requires a DB) goes on top: `oauth.md`.
 
-## Indice
-1. Tabelle
+## Index
+1. Tables
 2. Session manager in main
-3. Demo: contatore visite
-4. Login demo: auth.go, views, handlers, route
-5. Test
+3. Demo: visit counter
+4. Demo login: auth.go, views, handlers, routes
+5. Tests
 
 ---
 
-## 1. Tabelle
+## 1. Tables
 
-Nella migrazione iniziale (o in `schema.sql` con `IF NOT EXISTS`). Con store Redis/Mongo o memstore non serve nulla.
+In the initial migration (or in `schema.sql` with `IF NOT EXISTS`). With a Redis/Mongo store or memstore nothing is needed.
 
-SQLite (verificato):
+SQLite:
 ```sql
 CREATE TABLE sessions (
     token TEXT PRIMARY KEY,
@@ -36,7 +36,7 @@ CREATE TABLE sessions (
 );
 CREATE INDEX sessions_expiry_idx ON sessions(expiry);
 ```
-PostgreSQL (verificato):
+PostgreSQL:
 ```sql
 CREATE TABLE sessions (
     token TEXT PRIMARY KEY,
@@ -48,42 +48,41 @@ CREATE INDEX sessions_expiry_idx ON sessions (expiry);
 MySQL/MariaDB:
 ```sql
 CREATE TABLE sessions (
-    token CHAR(43) COLLATE utf8mb4_bin PRIMARY KEY, -- token case-sensitive
+    token CHAR(43) COLLATE utf8mb4_bin PRIMARY KEY, -- case-sensitive token
     data BLOB NOT NULL,
     expiry TIMESTAMP(6) NOT NULL,
-    INDEX sessions_expiry_idx (expiry) -- inline: MySQL non ha CREATE INDEX IF NOT EXISTS (serve con schema.sql all'avvio)
+    INDEX sessions_expiry_idx (expiry) -- inline: MySQL has no CREATE INDEX IF NOT EXISTS (needed with schema.sql at startup)
 );
 ```
-(verificato, anche con `migrations=none`)
-Ricorda la DROP corrispondente nel Down/`.down.sql`.
+Remember the matching DROP in the Down/`.down.sql`.
 
 ---
 
 ## 2. Session manager
 
-Blocco `[sessions]` del `main.go` unico (`templates.md` §3), con la riga `sm.Store` della tabella sopra. Senza DB né Redis, al posto di `sm.Store`:
+The `[sessions]` block of the single `main.go` (`templates.md` §3), with the `sm.Store` line from the table above. Without a DB or Redis, instead of `sm.Store`:
 ```go
-	// shortcut: sessioni in memoria (memstore), perse al riavvio e non condivise tra istanze; passare a uno store su DB/Redis in produzione.
+	// shortcut: in-memory sessions (memstore), lost on restart and not shared between instances; switch to a DB/Redis store in production.
 ```
-`sm.LoadAndSave` avvolge il mux, dentro `CrossOriginProtection` (già nel `main.go` unico).
-Aggiungi `COOKIE_SECURE=false` a `.env.example`.
+`sm.LoadAndSave` wraps the mux, inside `CrossOriginProtection` (already in the single `main.go`).
+Add `COOKIE_SECURE=false` to `.env.example`.
 
 ---
 
-## 3. Demo: contatore visite
+## 3. Demo: visit counter
 
-È già nel `handlers.go` e nella `home.templ` unici (`templates.md` §2-§3, righe `[sessions]`): `Home` incrementa `visits` in sessione e la home la mostra.
+It's already in the single `handlers.go` and `home.templ` (`templates.md` §2-§3, `[sessions]` lines): `Home` increments `visits` in the session and the home page shows it.
 
 ---
 
-## 4. Login demo (verificato)
+## 4. Demo login
 
-Un solo utente, credenziali da `LOGIN_EMAIL` e `LOGIN_PASSWORD`. Se una delle due manca il login è disattivato: `GET /login` (200) mostra l'avviso, `POST /login` risponde 503 e nessuna route protetta è raggiungibile. In compose le variabili arrivano al container con l'`env_file` di `templates.md` §7. Niente password di default nel codice; in `.env.example`:
+A single user, credentials from `LOGIN_EMAIL` and `LOGIN_PASSWORD`. If either is missing the login is disabled: `GET /login` (200) shows the notice, `POST /login` answers 503 and no protected route is reachable. In compose the variables reach the container through the `env_file` in `templates.md` §7. No default password in the code; in `.env.example`:
 ```
 LOGIN_EMAIL=demo@example.com
-LOGIN_PASSWORD=cambiami
+LOGIN_PASSWORD=changeme
 ```
-Fuori scope (scrivilo nel README): utenti su DB, registrazione, hash delle password, reset, rate limiting.
+Out of scope (say so in the README): users in a DB, sign-up, password hashing, reset, rate limiting.
 
 ### internal/auth/auth.go
 ```go
@@ -101,12 +100,12 @@ import (
 const sessionKey = "userID"
 
 var (
-	ErrInvalidCredentials = errors.New("email o password non validi")
-	ErrLoginDisabled      = errors.New("login non configurato: imposta LOGIN_EMAIL e LOGIN_PASSWORD")
+	ErrInvalidCredentials = errors.New("invalid email or password")
+	ErrLoginDisabled      = errors.New("login not configured: set LOGIN_EMAIL and LOGIN_PASSWORD")
 )
 
-// Auth è un login demo con un solo utente da env.
-// shortcut: credenziali in env e in chiaro; sostituire Authenticate con uno store utenti (hash bcrypt/argon2) prima della produzione.
+// Auth is a demo login with a single user from env.
+// shortcut: plaintext credentials in env; replace Authenticate with a user store (bcrypt/argon2 hashes) before production.
 type Auth struct {
 	email, password string
 	sm              *scs.SessionManager
@@ -118,7 +117,7 @@ func New(sm *scs.SessionManager) *Auth {
 
 func (a *Auth) Enabled() bool { return a.email != "" && a.password != "" }
 
-// Authenticate confronta in tempo costante e restituisce l'ID utente (qui l'email).
+// Authenticate compares in constant time and returns the user ID (here the email).
 func (a *Auth) Authenticate(email, password string) (string, error) {
 	if !a.Enabled() {
 		return "", ErrLoginDisabled
@@ -131,7 +130,7 @@ func (a *Auth) Authenticate(email, password string) (string, error) {
 	return a.email, nil
 }
 
-// Login rinnova il token di sessione (contro session fixation) e salva l'utente.
+// Login renews the session token (against session fixation) and stores the user.
 func (a *Auth) Login(r *http.Request, userID string) error {
 	if err := a.sm.RenewToken(r.Context()); err != nil {
 		return err
@@ -162,21 +161,21 @@ func (a *Auth) RequireAuth(next http.Handler) http.Handler {
 ```
 
 ### views
-`Layout(title string, loggedIn bool)` con navbar, subito dentro `<body>` (la home passa `d.LoggedIn`, `templates.md` §2). Classi Tailwind puro (verificato); con daisyUI, CSS puro, SCSS o shadcn-templ adatta le classi (tabella sotto).
+`Layout(title string, loggedIn bool)` with a navbar, right inside `<body>` (the home page passes `d.LoggedIn`, `templates.md` §2). Plain Tailwind classes; with daisyUI, plain CSS, SCSS or shadcn-templ adapt the classes (table below).
 ```templ
 			<nav class="flex items-center gap-2 border-b bg-white px-8 py-3 shadow-sm">
 				<a href="/" class="mr-auto text-xl font-bold">{{NAME}}</a>
 				if loggedIn {
 					<a href="/account" class="rounded border px-3 py-1 text-sm">Account</a>
 					<form method="post" action="/logout">
-						<button class="rounded border px-3 py-1 text-sm">Esci</button>
+						<button class="rounded border px-3 py-1 text-sm">Sign out</button>
 					</form>
 				} else {
-					<a href="/login" class="rounded bg-blue-600 px-3 py-1 text-sm text-white">Accedi</a>
+					<a href="/login" class="rounded bg-blue-600 px-3 py-1 text-sm text-white">Sign in</a>
 				}
 			</nav>
 ```
-`web/views/auth.templ`. `providers` sono i login esterni (`oauth.md` §6); senza auth esterna gli handler passano `nil`:
+`web/views/auth.templ`. `providers` are the external logins (`oauth.md` §6); without external auth the handlers pass `nil`:
 ```templ
 package views
 
@@ -195,7 +194,7 @@ templ AuthForm(title, action, email, errMsg string, providers []string) {
 			if len(providers) > 0 {
 				<div class="flex flex-col gap-2">
 					for _, p := range providers {
-						<a href={ templ.SafeURL("/auth/" + p) } class="rounded border px-3 py-1 text-center text-sm">Accedi con { p }</a>
+						<a href={ templ.SafeURL("/auth/" + p) } class="rounded border px-3 py-1 text-center text-sm">Sign in with { p }</a>
 					}
 				</div>
 			}
@@ -207,27 +206,27 @@ templ Account(userID string) {
 	@Layout("Account", true) {
 		<main class="mx-auto max-w-xl p-8">
 			<h1 class="text-2xl font-bold">Account</h1>
-			<p>Sei autenticato come { userID }.</p>
+			<p>You are signed in as { userID }.</p>
 		</main>
 	}
 }
 ```
-Classi per le altre UI:
-| Tailwind puro | daisyUI | CSS puro / SCSS (`frontend.md` §1, verificato) |
+Classes for the other UIs:
+| Plain Tailwind | daisyUI | Plain CSS / SCSS (`frontend.md` §1) |
 |---|---|---|
-| `flex items-center gap-2 border-b bg-white px-8 py-3 shadow-sm` | `navbar bg-base-100 shadow-sm` | `<nav>` senza classe; link nome `class="brand"` |
+| `flex items-center gap-2 border-b bg-white px-8 py-3 shadow-sm` | `navbar bg-base-100 shadow-sm` | `<nav>` without a class; name link `class="brand"` |
 | `rounded border px-3 py-1 text-sm` | `btn btn-sm` | `btn btn-secondary` |
 | `rounded bg-blue-600 px-3 py-1 text-sm text-white` | `btn btn-sm btn-primary` | `btn btn-primary` |
-| `space-y-4 rounded bg-white p-6 shadow` | `card bg-base-100 shadow card-body gap-4` | `card` sul `<form>` |
+| `space-y-4 rounded bg-white p-6 shadow` | `card bg-base-100 shadow card-body gap-4` | `card` on the `<form>` |
 | `w-full rounded border p-2` | `input w-full` | `input` |
 | `rounded bg-red-100 p-2 text-red-800` | `alert alert-error` | `alert` |
 
-Con CSS puro le altre utility (`mx-auto`, `max-w-*`, `p-8`, `space-y-*`) diventano `class="container"` su `<main>`. `.btn` da solo non ha sfondo: usa sempre `btn-primary` o `btn-secondary`. shadcn-templ: componenti `button`/`card` (+ `shadcn-templ add input alert`).
+With plain CSS the other utilities (`mx-auto`, `max-w-*`, `p-8`, `space-y-*`) become `class="container"` on `<main>`. `.btn` alone has no background: always use `btn-primary` or `btn-secondary`. shadcn-templ: `button`/`card` components (+ `shadcn-templ add input alert`).
 
-I form sono POST classici (niente HTMX): redirect 303 dopo il login, 422 con il form ripopolato in caso di errore.
+The forms are classic POSTs (no HTMX): 303 redirect after login, 422 with the form refilled on error.
 
 ### internal/handlers/handlers.go
-In fondo al `handlers.go` unico (`templates.md` §3; `Handler` ha già `auth`, `render` prende lo status); aggiungi `errors` al blocco import esistente (`auth` c'è già con `[login]`):
+At the bottom of the single `handlers.go` (`templates.md` §3; `Handler` already has `auth`, `render` takes the status); add `errors` to the existing import block (`auth` is already there with `[login]`):
 ```go
 func (h *Handler) LoginPage(w http.ResponseWriter, r *http.Request) {
 	h.loginForm(w, r, http.StatusOK, "", "")
@@ -257,12 +256,12 @@ func (h *Handler) Account(w http.ResponseWriter, r *http.Request) {
 	render(w, r, http.StatusOK, views.Account(h.auth.UserID(r)))
 }
 
-// loginForm: con auth esterna passa h.auth.ProviderNames() al posto di nil (oauth.md §6).
+// loginForm: with external auth pass h.auth.ProviderNames() instead of nil (oauth.md §6).
 func (h *Handler) loginForm(w http.ResponseWriter, r *http.Request, status int, email, msg string) {
 	if msg == "" && !h.auth.Enabled() {
 		msg = auth.ErrLoginDisabled.Error()
 	}
-	render(w, r, status, views.AuthForm("Accedi", "/login", email, msg, nil))
+	render(w, r, status, views.AuthForm("Sign in", "/login", email, msg, nil))
 }
 
 func (h *Handler) loginAndRedirect(w http.ResponseWriter, r *http.Request, id string) {
@@ -274,19 +273,19 @@ func (h *Handler) loginAndRedirect(w http.ResponseWriter, r *http.Request, id st
 	http.Redirect(w, r, "/account", http.StatusSeeOther)
 }
 ```
-Route: blocco `[login]` del `main.go` unico.
+Routes: the `[login]` block of the single `main.go`.
 
 ---
 
-## 5. Test
+## 5. Tests
 
-Il test base con sessioni è nel `handlers_test.go` unico (`templates.md` §4). Con login aggiungi (verificato), credenziali da `t.Setenv` prima di `auth.New`:
+The base test with sessions is in the single `handlers_test.go` (`templates.md` §4). With login add, credentials from `t.Setenv` before `auth.New`:
 ```go
 func TestLogin(t *testing.T) {
 	t.Setenv("LOGIN_EMAIL", "demo@example.com")
 	t.Setenv("LOGIN_PASSWORD", "secret")
 	sm := scs.New()
-	h := handlers.New(hello, sm, auth.New(sm)) // hello: la funzione finta del test unico
+	h := handlers.New(hello, sm, auth.New(sm)) // hello: the fake function from the single test
 	for _, tc := range []struct {
 		body string
 		want int

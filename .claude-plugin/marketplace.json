@@ -7,7 +7,7 @@
     {
       "name": "go-goth",
       "source": "./",
-      "description": "Bootstrap di progetti Go web (GoTTH: Go + templ + HTMX + Alpine.js + Tailwind) e API JSON."
+      "description": "Bootstraps Go web projects (GoTTH: Go + templ + HTMX + Alpine.js + Tailwind) and JSON APIs."
     }
   ]
 }

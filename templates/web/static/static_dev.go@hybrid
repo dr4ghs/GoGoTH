@@ -1,8 +1,0 @@
-//go:build dev
-
-package static
-
-import "os"
-
-// FS: asset letti da disco con -tags dev (air), senza ricompilare per CSS/JS.
-var FS = os.DirFS("web/static")

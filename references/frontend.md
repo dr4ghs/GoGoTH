@@ -1,26 +1,25 @@
-# Frontend go-goth: CSS, SCSS, TS/JS, bundler
+# go-goth frontend: CSS, SCSS, TS/JS, bundler
 
-Due pipeline indipendenti: **CSS** (Tailwind / SCSS / CSS puro) e **JS** (esbuild / webpack / nessuna). Ognuna ha il suo target nel task runner (`css`, `js`) e finisce in `web/static/`, embedded o servito da disco secondo `static=` (`templates.md` §1).
+Two independent pipelines: **CSS** (Tailwind / SCSS / plain CSS) and **JS** (esbuild / webpack / none). Each has its own task runner target (`css`, `js`) and ends up in `web/static/`, embedded or served from disk depending on `static=` (`templates.md` §1). Both run on the host (runner `generate`); Docker only receives the output (`templates.md` §7).
 
-## Indice
-1. CSS puro
+## Index
+1. Plain CSS
 2. SCSS (Dart Sass)
-3. TS/JS sorgenti
+3. TS/JS sources
 4. esbuild
 5. webpack
-6. JS libs via npm (nel bundle)
-7. Docker
+6. JS libs via npm (in the bundle)
 
 ---
 
-## 1. CSS puro
+## 1. Plain CSS
 
-Nessun build CSS: `web/static/css/app.css` scritto a mano e servito così com'è.
-- `web/static/static.go`: `//go:embed css js` (o `//go:embed css` senza JS).
+No CSS build: `web/static/css/app.css` written by hand and served as is.
+- with `static=embed|hybrid`: `//go:embed css` instead of `css/output.css` (`templates.md` §1).
 - layout: `<link rel="stylesheet" href="/static/css/app.css"/>`.
-- task runner: niente `css`, niente `tools` per il CSS; `.gitignore` non ignora nulla in `web/static/css`.
+- task runner: no `css`, no `tools` for CSS; `.gitignore` ignores nothing in `web/static/css`.
 
-`web/static/css/app.css`, classi usate dalla home base (sostituiscono quelle Tailwind):
+`web/static/css/app.css`, classes used by the base home page (they replace the Tailwind ones):
 ```css
 :root { --primary: #2563eb; --secondary: #059669; --bg: #f8fafc; --fg: #0f172a; }
 *, *::before, *::after { box-sizing: border-box; }
@@ -32,9 +31,9 @@ body { margin: 0; min-height: 100vh; font-family: system-ui, sans-serif; backgro
 .btn:hover { filter: brightness(.9); }
 .msg { color: var(--primary); font-weight: 500; }
 ```
-home: `<main class="container">`, `<h1>`, pulsanti `class="btn btn-primary"` / `class="btn btn-secondary"`, frammento `Clicked` con `class="msg"`.
+home: `<main class="container">`, `<h1>`, buttons `class="btn btn-primary"` / `class="btn btn-secondary"`, `Clicked` fragment with `class="msg"`.
 
-Con login (views di `sessions.md` §4, che usano classi Tailwind): sostituisci con `nav`, `form.card`, `.alert`, `.input` e aggiungi:
+With login (views from `sessions.md` §4, which use Tailwind classes): replace with `nav`, `form.card`, `.alert`, `.input` and add:
 ```css
 nav { display: flex; align-items: center; gap: .5rem; padding: .75rem 1rem; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .1); }
 nav .brand { font-weight: 700; margin-right: auto; color: inherit; text-decoration: none; }
@@ -46,11 +45,11 @@ form.card { display: grid; gap: 1rem; background: #fff; padding: 1.5rem; border-
 
 ---
 
-## 2. SCSS (Dart Sass standalone, niente Node)
+## 2. SCSS (standalone Dart Sass, no Node)
 
-Sorgente `web/scss/app.scss` → `web/static/css/output.css` (layout come Tailwind: `href="/static/css/output.css"`, embed `css/output.css`).
+Source `web/src/scss/app.scss` → `web/static/css/output.css` (layout as with Tailwind: `href="/static/css/output.css"`, embed `css/output.css`).
 
-Binario: release GitHub `sass/dart-sass`, archivio `dart-sass-<ver>-<os>-<arch>.tar.gz` con `os` = `linux` | `macos`, `arch` = `x64` | `arm64`; estrae `dart-sass/sass`.
+Binary: GitHub release `sass/dart-sass`, archive `dart-sass-<ver>-<os>-<arch>.tar.gz` with `os` = `linux` | `macos`, `arch` = `x64` | `arm64`; it extracts `dart-sass/sass`.
 Makefile:
 ```make
 SASS_VERSION := {{SASS_VERSION}}
@@ -65,9 +64,9 @@ $(SASS):
 	curl -sSfL https://github.com/sass/dart-sass/releases/download/$(SASS_VERSION)/dart-sass-$(SASS_VERSION)-$(SASS_OS)-$(SASS_ARCH).tar.gz | tar -xz -C bin
 
 css: $(SASS)
-	$(SASS) --no-source-map --style=compressed web/scss/app.scss web/static/css/output.css
+	$(SASS) --no-source-map --style=compressed web/src/scss/app.scss web/static/css/output.css
 ```
-Con `SASS_VERSION` senza `v` (es. `1.108.2`). Taskfile (verificato):
+With `SASS_VERSION` without `v` (e.g. `1.108.2`). Taskfile:
 ```yaml
 vars:
   SASS_VERSION: {{SASS_VERSION}}
@@ -82,17 +81,29 @@ tasks:
       - curl -sSfL https://github.com/sass/dart-sass/releases/download/{{.SASS_VERSION}}/dart-sass-{{.SASS_VERSION}}-{{.SASS_OS}}-{{.SASS_ARCH}}.tar.gz | tar -xz -C bin
   css:
     deps: [tools]
-    cmd: bin/dart-sass/sass --no-source-map --style=compressed web/scss/app.scss web/static/css/output.css
+    cmd: bin/dart-sass/sass --no-source-map --style=compressed web/src/scss/app.scss web/static/css/output.css
 ```
-justfile: stessa logica con `test -x bin/dart-sass/sass || (...)` come per Tailwind. Con SCSS o CSS puro la domanda UI non si pone (`ui=none`).
+justfile:
+```just
+sass_version := "{{SASS_VERSION}}"
+sass_os := if os() == "macos" { "macos" } else { "linux" }
+sass_arch := if arch() == "aarch64" { "arm64" } else { "x64" }
 
-`web/scss/app.scss`: stesse regole di §1 scritte in SCSS (variabili `$primary`, nesting `.btn { &-primary {...} }`), stesse classi nella home.
+tools:
+    @test -x bin/dart-sass/sass || (mkdir -p bin && curl -sSfL https://github.com/sass/dart-sass/releases/download/{{sass_version}}/dart-sass-{{sass_version}}-{{sass_os}}-{{sass_arch}}.tar.gz | tar -xz -C bin)
+
+css: tools
+    bin/dart-sass/sass --no-source-map --style=compressed web/src/scss/app.scss web/static/css/output.css
+```
+air: the `<CSS command>` in `templates.md` §6 is `bin/dart-sass/sass --no-source-map --style=compressed web/src/scss/app.scss web/static/css/output.css`. With SCSS or plain CSS the UI question doesn't apply (`ui=none`).
+
+`web/src/scss/app.scss`: the same rules as §1 written in SCSS (variables `$primary`, nesting `.btn { &-primary {...} }`), same classes in the home page.
 
 ---
 
-## 3. TS/JS sorgenti
+## 3. TS/JS sources
 
-`web/src/app.ts` (JS: `web/src/app.js`, e nei comandi di §4/§5 `app.js` al posto di `app.ts`; il listener diventa `e.detail.target.classList.add("swapped")`). Codice piccolo ma osservabile, per verificare che il bundle giri:
+`web/src/app.ts` (JS: `web/src/app.js`, and `app.js` instead of `app.ts` in the §4/§5 commands; the listener becomes `e.detail.target.classList.add("swapped")`). Small but observable code, to check that the bundle runs:
 ```ts
 document.addEventListener("htmx:afterSwap", (e) => {
   const target = (e as CustomEvent<{ target: HTMLElement }>).detail.target;
@@ -101,32 +112,34 @@ document.addEventListener("htmx:afterSwap", (e) => {
 
 document.documentElement.dataset.app = "ready";
 ```
-Con HTMX/Alpine vendored (globali via `<script>`), `web/src/globals.d.ts`:
+With vendored HTMX/Alpine (globals via `<script>`), `web/src/globals.d.ts`:
 ```ts
 declare const htmx: { version: string };
 declare const Alpine: { version: string };
 ```
-Layout: dopo gli script di HTMX/Alpine, `<script src="/static/js/app.js" defer></script>`.
-Output `web/static/js/app.js`: in `.gitignore`, embedded con il resto di `web/static/js`. Con JS libs CDN, `web/static/static.go` deve comunque includere `js` (c'è `app.js`).
-JS senza bundler (`bundler=none`, verificato): il comando `js` copia il sorgente, `cp web/src/app.js web/static/js/app.js`. Va nel target `generate`, nel `pre_cmd` di air e nel `RUN` del Dockerfile prima di `go build`.
+Layout: after the HTMX/Alpine scripts, `<script src="/static/js/app.js" defer></script>`.
+Output `web/static/js/app.js`: in `.gitignore`, served with the rest of `web/static/js`. With `static=embed|hybrid` and CDN JS libs, `//go:embed` must still include `js` (there is `app.js`).
+JS without a bundler (`bundler=none`): the `js` command copies the source, `cp web/src/app.js web/static/js/app.js`. It goes in the `generate` target and in air's `pre_cmd`.
 
 ---
 
-## 4. esbuild (`go tool`, niente Node)
+## 4. esbuild (`go tool`, no Node)
 
 `go get -tool github.com/evanw/esbuild/cmd/esbuild@latest`.
-Comando `js`:
+`js` command:
 ```bash
 go tool esbuild web/src/app.ts --bundle --minify --target=es2020 --outfile=web/static/js/app.js
 ```
-Nel task runner: target `js` con questo comando, aggiunto a `generate` (es. justfile `generate: templ css js`) e a `pre_cmd` di air.
-esbuild **non** fa type-check: senza Node non c'è `tsc`. Dillo nel report; se l'utente ha Node può aggiungere `npx -p typescript tsc --noEmit` con un `tsconfig.json` (§5).
+In the task runner: a `js` target with this command, added to `generate` (e.g. justfile `generate: templ css js`) and to air's `pre_cmd`.
+esbuild does **not** type-check: without Node there is no `tsc`. Say so in the report; if the user has Node they can add `cd web/src && npx -p typescript tsc --noEmit` with a `web/src/tsconfig.json` (§5).
 
 ---
 
 ## 5. webpack (Node)
 
-`package.json` (versioni da `npm view <pkg> version`; con Tailwind npm unisci le devDependencies):
+The frontend root is `web/src`: `package.json`, `package-lock.json`, `webpack.config.js`, `tsconfig.json` and `node_modules/` all live there, and the npm commands run from there (`cd web/src && ...`, `npm --prefix web/src ...`).
+
+`web/src/package.json` (versions from `npm view <pkg> version`; with Tailwind npm merge the devDependencies):
 ```json
 {
   "private": true,
@@ -142,19 +155,19 @@ esbuild **non** fa type-check: senza Node non c'è `tsc`. Dillo nel report; se l
   }
 }
 ```
-JS: niente `ts-loader`/`typescript`.
-**`TYPESCRIPT_VERSION` = ultima 6.x** (`npm view typescript@6 version`): TypeScript 7 (nativo, npm `latest`) rompe ts-loader 9.x con `TypeError: Cannot read properties of undefined (reading 'fileExists')`. Ricontrolla prima di aggiornare. esbuild non usa tsc: non è toccato.
+JS: no `ts-loader`/`typescript`.
+**`TYPESCRIPT_VERSION` = latest 6.x** (`npm view typescript@6 version`): TypeScript 7 (native, npm `latest`) breaks ts-loader 9.x with `TypeError: Cannot read properties of undefined (reading 'fileExists')`. Check again before upgrading. esbuild doesn't use tsc: it's not affected.
 
-`webpack.config.js`:
+`web/src/webpack.config.js`:
 ```js
 const path = require("path");
 
 module.exports = (env, argv) => ({
-  entry: "./web/src/app.ts", // JS: ./web/src/app.js
+  entry: "./app.ts", // JS: ./app.js
   output: {
-    path: path.resolve(__dirname, "web/static/js"),
+    path: path.resolve(__dirname, "../static/js"),
     filename: "app.js",
-    // niente `clean: true`: cancellerebbe htmx/alpine vendored in web/static/js
+    // no `clean: true`: it would delete the vendored htmx/alpine in web/static/js
   },
   resolve: { extensions: [".ts", ".js"] },
   module: {
@@ -163,7 +176,7 @@ module.exports = (env, argv) => ({
   devtool: argv.mode === "development" ? "source-map" : false,
 });
 ```
-`tsconfig.json` (solo TS):
+`web/src/tsconfig.json` (TS only):
 ```json
 {
   "compilerOptions": {
@@ -174,19 +187,18 @@ module.exports = (env, argv) => ({
     "strict": true,
     "skipLibCheck": true
   },
-  "include": ["web/src"]
+  "include": ["**/*.ts"]
 }
 ```
-Comando `js`: `npx webpack --mode production`. `tools`: `npm install` (Taskfile `sources: [package.json]`; justfile/Makefile `test -d node_modules || npm install`), oltre all'eventuale binario Tailwind. ts-loader fa anche il type-check. `package-lock.json` si committa (`npm ci` nel Dockerfile).
-Verificato nel preset standard (webpack + TS + Tailwind standalone + justfile): Dockerfile = stage `assets` di §7 + stage `build` di `templates.md` §7 con `COPY --from=assets ... app.js` dopo `COPY . .`.
+`js` command: `cd web/src && npx webpack --mode production`. `tools`: `npm --prefix web/src install` (Taskfile `dir: web/src`, `sources: [package.json]`; justfile/Makefile `test -d web/src/node_modules || npm --prefix web/src install`), plus the Tailwind binary if any. ts-loader also type-checks. `web/src/package-lock.json` is committed.
 
 ---
 
-## 6. JS libs via npm (nel bundle)
+## 6. JS libs via npm (in the bundle)
 
-Solo con esbuild o webpack. `npm i htmx.org@{{HTMX_VERSION}} alpinejs@{{ALPINE_VERSION}}` (+ `npm i -D @types/alpinejs` con TS). Niente file vendored né `<script>` per HTMX/Alpine: solo `app.js`. `globals.d.ts` non serve.
+Only with esbuild or webpack. In `web/src`: `npm i htmx.org@{{HTMX_VERSION}} alpinejs@{{ALPINE_VERSION}}` (+ `npm i -D @types/alpinejs` with TS). No vendored files nor `<script>` for HTMX/Alpine: only `app.js`. `globals.d.ts` is not needed.
 
-In testa a `web/src/app.ts`:
+At the top of `web/src/app.ts`:
 ```ts
 import htmx from "htmx.org";
 import Alpine from "alpinejs";
@@ -198,58 +210,6 @@ window.htmx = htmx;
 window.Alpine = Alpine;
 Alpine.start();
 ```
-htmx.org 2.x include i propri tipi: serve solo `@types/alpinejs`. (Verificato con webpack + TS strict.)
-esbuild con npm: richiede `node_modules` (`npm install`), il comando non cambia.
-Il `<script src="/static/js/app.js" defer>` resta l'unico script.
-
----
-
-## 7. Docker
-
-Il Dockerfile (`deploy/Dockerfile`, contesto = radice) replica la pipeline:
-- **esbuild**: niente da aggiungere, `go tool esbuild ...` gira nello stage `build` dopo `COPY . .` (con JS libs npm serve prima uno stage node per `node_modules`).
-- **webpack / Tailwind npm / JS libs npm**: stage `node` prima di `build`:
-  ```dockerfile
-  FROM node:lts-slim AS assets
-  WORKDIR /src
-  COPY package.json package-lock.json ./
-  RUN npm ci
-  COPY web ./web
-  COPY webpack.config.js tsconfig.json ./
-  RUN npx webpack --mode production
-  ```
-  Con `lang=js` non c'è `tsconfig.json`: `COPY webpack.config.js ./`. (Tailwind npm: `COPY web ./web` copre già views e CSS; aggiungi il comando CSS.) Nello stage `build`, dopo `COPY . .`: `COPY --from=assets /src/web/static/js/app.js web/static/js/app.js` (e `output.css` se generato lì). Gli htmx/alpine vendored arrivano con `COPY . .`.
-  Esempio completo verificato (webpack + CSS puro):
-  ```dockerfile
-  FROM node:lts-slim AS assets
-  WORKDIR /src
-  COPY package.json package-lock.json ./
-  RUN npm ci
-  COPY web ./web
-  COPY webpack.config.js tsconfig.json ./
-  RUN npx webpack --mode production
-
-  FROM golang:{{GO_VERSION}}-bookworm AS build
-  WORKDIR /src
-  COPY go.mod go.sum ./
-  RUN go mod download
-  COPY . .
-  COPY --from=assets /src/web/static/js/app.js web/static/js/app.js
-  RUN go tool templ generate \
-      && CGO_ENABLED=0 go build -ldflags="-s -w -X main.version=$(cat VERSION)" -o /app ./cmd/server
-
-  FROM gcr.io/distroless/static-debian12
-  COPY --from=build /app /app
-  EXPOSE 8080
-  ENTRYPOINT ["/app"]
-  ```
-  Con Tailwind standalone aggiungi nello stage `build` il download del binario e il comando CSS (`templates.md` §7).
-- **SCSS** (verificato): nello stage `build`, al posto del download di Tailwind:
-  ```dockerfile
-  ARG SASS_VERSION={{SASS_VERSION}}
-  ARG TARGETARCH
-  RUN curl -sSfL "https://github.com/sass/dart-sass/releases/download/${SASS_VERSION}/dart-sass-${SASS_VERSION}-linux-$([ "$TARGETARCH" = arm64 ] && echo arm64 || echo x64).tar.gz" | tar -xz -C /opt
-  ```
-  e nel `RUN` di build `/opt/dart-sass/sass --no-source-map --style=compressed web/scss/app.scss web/static/css/output.css` al posto del comando Tailwind.
-  air: `<comando CSS>` di `templates.md` §6 è `bin/dart-sass/sass --no-source-map --style=compressed web/scss/app.scss web/static/css/output.css` (serve prima il target `tools`).
-- **CSS puro**: niente.
+htmx.org 2.x ships its own types: only `@types/alpinejs` is needed.
+esbuild with npm: requires `web/src/node_modules` (`npm --prefix web/src install`, `web/src/package.json`); the command doesn't change, esbuild finds `node_modules` walking up from `web/src/app.ts`.
+`<script src="/static/js/app.js" defer>` stays the only script.

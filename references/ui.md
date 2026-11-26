@@ -1,27 +1,47 @@
-# Componenti UI go-goth
+# go-goth UI components
 
-## daisyUI (verificato con Tailwind standalone)
+## daisyUI
 
-Versione: tag dell'ultima release di `saadeghi/daisyui` (vedi SKILL.md §6), es. `v5.8.2`.
+Version: tag of the latest `saadeghi/daisyui` release (`templates.md` §9), e.g. `v5.8.2`.
 
-### Tailwind standalone
-Il plugin è un file `.mjs` accanto a `input.css`. Nel target `tools` del task runner:
+### Standalone Tailwind
+The plugin is a `.mjs` file next to `input.css`. In the task runner's `tools` target:
 ```make
 DAISYUI_VERSION := {{DAISYUI_VERSION}}
 
-tools: $(TAILWIND) web/static/css/daisyui.mjs
+tools: $(TAILWIND) web/src/css/daisyui.mjs
 
-web/static/css/daisyui.mjs:
-	curl -sSfLo web/static/css/daisyui.mjs https://github.com/saadeghi/daisyui/releases/download/$(DAISYUI_VERSION)/daisyui.mjs
-	curl -sSfLo web/static/css/daisyui-theme.mjs https://github.com/saadeghi/daisyui/releases/download/$(DAISYUI_VERSION)/daisyui-theme.mjs
+web/src/css/daisyui.mjs:
+	curl -sSfLo web/src/css/daisyui.mjs https://github.com/saadeghi/daisyui/releases/download/$(DAISYUI_VERSION)/daisyui.mjs
+	curl -sSfLo web/src/css/daisyui-theme.mjs https://github.com/saadeghi/daisyui/releases/download/$(DAISYUI_VERSION)/daisyui-theme.mjs
 ```
-(Taskfile/justfile: stessi due `curl`, con `status:` / `test -f` per non riscaricarli. Taskfile: aggiungi `test -f web/static/css/daisyui.mjs` allo `status:` di `tools`, altrimenti Task salta il download se il binario Tailwind c'è già.)
-`.gitignore`: `web/static/css/daisyui*.mjs`. `deploy/Dockerfile`: stessi `curl` prima della build CSS.
+justfile (in `tools`, next to the Tailwind line):
+```just
+daisyui_version := "{{DAISYUI_VERSION}}"
+
+tools:
+    @test -x {{tailwind}} || (...)    # Tailwind line, templates.md §5
+    @test -f web/src/css/daisyui.mjs || (curl -sSfLo web/src/css/daisyui.mjs https://github.com/saadeghi/daisyui/releases/download/{{daisyui_version}}/daisyui.mjs && curl -sSfLo web/src/css/daisyui-theme.mjs https://github.com/saadeghi/daisyui/releases/download/{{daisyui_version}}/daisyui-theme.mjs)
+```
+Taskfile (`status:` lists both files, otherwise Task skips the download when the Tailwind binary is already there):
+```yaml
+vars:
+  DAISYUI_VERSION: {{DAISYUI_VERSION}}
+
+tasks:
+  tools:
+    status: [test -x bin/tailwindcss, test -f web/src/css/daisyui.mjs]
+    cmds:
+      # Tailwind commands, templates.md §5
+      - curl -sSfLo web/src/css/daisyui.mjs https://github.com/saadeghi/daisyui/releases/download/{{.DAISYUI_VERSION}}/daisyui.mjs
+      - curl -sSfLo web/src/css/daisyui-theme.mjs https://github.com/saadeghi/daisyui/releases/download/{{.DAISYUI_VERSION}}/daisyui-theme.mjs
+```
+`.gitignore`: `web/src/css/daisyui*.mjs`. The CSS is built on the host (`templates.md` §7): nothing in the Dockerfile.
 
 ### Tailwind npm
-`npm i -D daisyui@{{DAISYUI_VERSION senza v}}` e nel CSS `@plugin "daisyui";`.
+`npm i -D daisyui@{{DAISYUI_VERSION without v}}` and in the CSS `@plugin "daisyui";`.
 
-### web/static/css/input.css
+### web/src/css/input.css
 ```css
 @import "tailwindcss";
 @source "../../views";
@@ -29,41 +49,41 @@ web/static/css/daisyui.mjs:
 ```
 
 ### web/views
-Classi daisyUI al posto di quelle Tailwind della home base:
+daisyUI classes instead of the Tailwind ones of the base home page:
 - `<body class="min-h-screen bg-base-200">`
-- pulsante HTMX: `class="btn btn-primary"`, pulsante Alpine: `class="btn btn-secondary"`
-- frammento `Clicked(message)`: `class="font-medium text-primary"`
+- HTMX button: `class="btn btn-primary"`, Alpine button: `class="btn btn-secondary"`
+- `Clicked(message)` fragment: `class="font-medium text-primary"`
 
 ---
 
-## shadcn-templ (ex templUI; verificato con Tailwind npm)
+## shadcn-templ (formerly templUI)
 
-Componenti templ copiati nel progetto (stile shadcn/ui). Modulo CLI: `github.com/axadrn/shadcn-templ/v2`. Richiede Tailwind ≥ 4.1 e rete (scarica dal registry `shadcn-templ.com`).
+templ components copied into the project (shadcn/ui style). CLI module: `github.com/axadrn/shadcn-templ/v2`. Requires Tailwind ≥ 4.1 and network (it downloads from the `shadcn-templ.com` registry).
 
-### Setup (dopo `go mod init` e prima di scrivere `home.templ`)
+### Setup (after `go mod init` and before writing `home.templ`)
 ```bash
 go get -tool github.com/axadrn/shadcn-templ/v2/cmd/shadcn-templ@latest
-# input.css base già scritto (templates.md §1)
-go tool shadcn-templ init --css web/static/css/input.css </dev/null
+# base input.css already written (templates.md §1)
+go tool shadcn-templ init --css web/src/css/input.css </dev/null
 ```
-`init` crea `components.json`, `utils/shadcn-templ.go`, `web/static/css/tw-animate.css`, `web/static/css/shadcn-tailwind.css` e aggiunge a `input.css` import, `@custom-variant dark`, `@theme inline` e variabili colore.
+`init` creates `components.json`, `utils/shadcn-templ.go`, `tw-animate.css`, `shadcn-tailwind.css` next to `input.css` (`web/src/css/`; check after `init`, and move them there if the CLI puts them elsewhere) and adds imports, `@custom-variant dark`, `@theme inline` and color variables to `input.css`.
 
-Poi, **prima di `add`**, porta script, componenti e utils dentro `web/` (verificato). Il CLI ricava le cartelle dagli alias in `components.json`:
+Then, **before `add`**, move scripts, components and utils into `web/`. The CLI derives the folders from the aliases in `components.json`:
 ```bash
 sed -i 's#"dir": "assets/js"#"dir": "web/static/js"#; s#"path": "/assets/js"#"path": "/static/js"#; s#"{{MODULE}}/components"#"{{MODULE}}/web/components"#; s#"{{MODULE}}/utils"#"{{MODULE}}/web/utils"#' components.json
 mkdir -p web/utils && mv utils/shadcn-templ.go web/utils/ && rmdir utils
 ```
-e aggiungi a `input.css`, accanto all'altro `@source`:
+and add to `input.css`, next to the other `@source`:
 ```css
 @source "../../components";
 ```
-Infine:
+Finally:
 ```bash
 go tool shadcn-templ add button card </dev/null
 ```
-Crea `web/components/button`, `web/components/card` (+ dipendenze, es. `aspectratio`), che importano `{{MODULE}}/web/utils`. Componenti con JS (dialog, dropdown…) generano un bundle in `web/static/js` e richiedono `@components.Scripts()` nel `<head>` (non ancora verificato: button e card non ne hanno bisogno).
+It creates `web/components/button`, `web/components/card` (+ dependencies, e.g. `aspectratio`), which import `{{MODULE}}/web/utils`. Components with JS (dialog, dropdown…) generate a bundle in `web/static/js` and require `@components.Scripts()` in the `<head>` (not verified yet: button and card don't need it).
 
-Il CLI avvisa che il font `geist` non è installato: va bene così (fallback di sistema); dillo all'utente nel report.
+The CLI warns that the `geist` font is not installed: that's fine (system fallback); tell the user in the report.
 
 ### web/views/layout.templ
 `<body class="min-h-screen bg-background text-foreground">`.
@@ -73,14 +93,21 @@ Il CLI avvisa che il font `geist` non è installato: va bene così (fallback di 
 package views
 
 import (
+	"strconv" // [sessions]
+
 	"{{MODULE}}/web/components/button"
 	"{{MODULE}}/web/components/card"
 )
 
-// HomeData come in templates.md §2 (stessi campi secondo le scelte).
+type HomeData struct {
+	Message  string // "Hello, world!": from the DB if there is one, fixed otherwise
+	Visits   int    // [sessions]
+	LoggedIn bool   // [login]
+}
 
 templ Home(d HomeData) {
-	@Layout("{{NAME}}") {
+	@Layout("{{NAME}}") { // [!login]
+	@Layout("{{NAME}}", d.LoggedIn) { // [login]
 		<main class="mx-auto max-w-xl p-8">
 			@card.Card() {
 				@card.Header() {
@@ -88,13 +115,16 @@ templ Home(d HomeData) {
 						{ d.Message }
 					}
 					@card.Description() {
-						Stack GoTTH con shadcn-templ
+						GoTTH stack with shadcn-templ
+						<span> // [sessions]
+							· Visits in this session: { strconv.Itoa(d.Visits) } // [sessions]
+						</span> // [sessions]
 					}
 				}
 				@card.Content() {
 					<div class="flex flex-wrap gap-3">
 						@button.Button(button.Props{Attributes: templ.Attributes{"hx-post": "/clicked", "hx-swap": "outerHTML"}}) {
-							Prova HTMX
+							Try HTMX
 						}
 						<div x-data="{ count: 0 }">
 							@button.Button(button.Props{Variant: button.VariantSecondary, Attributes: templ.Attributes{"x-on:click": "count++"}}) {
@@ -109,9 +139,8 @@ templ Home(d HomeData) {
 }
 
 templ Clicked(message string) {
-	<p class="font-medium text-primary">{ message } (risposta del server via HTMX)</p>
+	<p class="font-medium text-primary">{ message } (server response via HTMX)</p>
 }
 ```
-Attributi HTMX/Alpine passano da `Props.Attributes`. `HomeData` resta in `home.templ`. Con sessioni, la descrizione mostra le visite (`d.Visits`).
+HTMX/Alpine attributes go through `Props.Attributes`. Markers as in `templates.md` §3. With sessions the description shows `Visits in this session: N` (the text `scripts/smoke.sh` checks).
 
-`deploy/Dockerfile` npm: nello stage `css` copia anche `web/components/`.

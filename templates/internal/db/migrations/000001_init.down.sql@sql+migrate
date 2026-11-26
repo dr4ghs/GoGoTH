@@ -1,9 +1,0 @@
--- nessuna tabella ancora: aggiungi qui lo schema del progetto -- [!oauth][!sessions]
--- nessuna tabella ancora: aggiungi qui lo schema del progetto -- [!oauth][sessions][redis]
-
--- [oauth]
-DROP TABLE identities;
-DROP TABLE users;
-
--- [sessions][!redis]
-DROP TABLE sessions;

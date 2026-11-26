@@ -1,3 +1,0 @@
--- name: Hello :one
-SELECT 'Hello, world!' AS message; -- [!postgres]
-SELECT 'Hello, world!'::text AS message; -- [postgres]

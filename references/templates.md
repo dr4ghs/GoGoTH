@@ -1,49 +1,51 @@
-# Template core go-goth
+# go-goth core templates
 
-Placeholder (in tutti i reference):
-- progetto: `{{MODULE}}` module path, `{{NAME}}` nome, `{{VERSION}}` versione app;
-- `{{GO_VERSION}}`: la versione Go scelta, major.minor (locale da `go version`, oppure quella richiesta);
-- versioni asset (SKILL.md §6): `{{HTMX_VERSION}}`, `{{ALPINE_VERSION}}`, `{{TAILWIND_VERSION}}` e `{{DAISYUI_VERSION}}` con la `v` (es. `v4.3.5`), `{{SASS_VERSION}}` senza `v`;
+Placeholders (in all references):
+- project: `{{MODULE}}` module path, `{{NAME}}` name, `{{VERSION}}` app version;
+- database: `{{DB_NAME}}`, `{{DB_USER}}`, `{{DB_PASSWORD}}` (`database-sql.md` §1);
+- `{{GO_VERSION}}`: the chosen Go version, major.minor (local from `go version`, or the requested one);
+- asset versions (§9): `{{HTMX_VERSION}}`, `{{ALPINE_VERSION}}`, `{{TAILWIND_VERSION}}` and `{{DAISYUI_VERSION}}` with the `v` (e.g. `v4.3.5`), `{{SASS_VERSION}}` without `v`;
 - npm (webpack): `{{TS_LOADER_VERSION}}`, `{{TYPESCRIPT_VERSION}}`, `{{WEBPACK_VERSION}}`, `{{WEBPACK_CLI_VERSION}}`.
-Le sezioni marcate **[variante]** vanno scelte in base al questionario. DB, sessioni e UI estendono questi file: vedi `database-sql.md` (o `database-nosql.md`), `sessions.md`, `oauth.md`, `ui.md`.
+Sections marked **[variant]** are picked based on the questionnaire. DB, sessions and UI extend these files: see `database-sql.md` (or `database-nosql.md`), `sessions.md`, `oauth.md`, `ui.md`.
 
-Layout: frontend in `web/` (`web/views`, `web/static`, `web/src`, `web/scss`, `web/components`), backend in `internal/`, Docker in `deploy/`. Import Go: `{{MODULE}}/web/views`, `{{MODULE}}/web/static`.
+Layout: frontend in `web/` (`web/views`, `web/static`, `web/src` (frontend root: TS/JS, CSS/SCSS sources, npm configs, `node_modules`), `web/components`), backend in `internal/`, Docker in `deploy/`. Go imports: `{{MODULE}}/web/views`, and `{{MODULE}}/web/static` with `static=embed|hybrid`.
 
-## Indice
-0. VERSION e /healthz
+## Index
+0. Version and /healthz
 0.1 Logger (`internal/logger`)
-1. web/static/ — embed / disk / hybrid, CSS, JS
+1. Static files (disk / embed / hybrid, extra folders), CSS source, vendored JS
 2. web/views/ — templ
 3. Handlers, main, CSRF
-4. Test
+4. Tests
 5. Task runner (Makefile, Taskfile, justfile)
 6. air
 7. Docker (`deploy/`)
 8. .gitignore, .env.example
+9. Versions
 
 ---
 
-## 0. VERSION e /healthz
+## 0. Version and /healthz
 
-File `VERSION` in radice, una riga: `{{VERSION}}`. È l'unica fonte: task runner, air e Dockerfile la leggono e la iniettano con `-ldflags "-X main.version=..."`.
+No `VERSION` file: the version is a variable at the top of each task runner file (`version := "{{VERSION}}"` in the justfile, `VERSION := {{VERSION}}` in the Makefile, `vars.VERSION` in the Taskfile, §5), injected by `build`/`build-linux` with `-ldflags "-X main.version=..."`. air builds with `dev`. shortcut: with several runners the value is repeated in each file; bump them together.
 
-In `cmd/server/main.go` (§3): `var version = "dev"`, loggata all'avvio (`listening`) ed esposta su `GET /healthz`. Con un DB `/healthz` fa anche il ping (timeout 2s): `{"status":"ok","version":"…","db":"ok"}`, oppure 503 con `"status":"degraded","db":"error"`. Senza DB: `{"status":"ok","version":"…"}`.
+In `cmd/server/main.go` (§3): `var version = "dev"`, logged at startup (`listening`) and exposed on `GET /healthz`. With a DB `/healthz` also pings (2s timeout): `{"status":"ok","version":"…","db":"ok"}`, or 503 with `"status":"degraded","db":"error"`. Without a DB: `{"status":"ok","version":"…"}`.
 
 ---
 
 ## 0.1 Logger (`internal/logger/logger.go`)
 
-Sempre log a schermo; con `LOG_FILE` anche su file con rotazione (`go get gopkg.in/natefinch/lumberjack.v2`). Env: `LOG_LEVEL` (`debug` · `info` · `warn` · `error`, default `info`), `LOG_FORMAT` (`text` · `json`, default `text`), `LOG_FILE` (vuoto = solo schermo).
-Con ogni variante `slog` resta il logger globale: il resto del codice (handlers, db, auth) usa `slog.Info/Error` e non cambia. zerolog, zap e charm restituiscono anche il logger nativo per chi lo vuole usare.
+Always logs to screen; with `LOG_FILE` also to a rotating file (`go get gopkg.in/natefinch/lumberjack.v2`). Env: `LOG_LEVEL` (`debug` · `info` · `warn` · `error`, default `info`), `LOG_FORMAT` (`text` · `json`, default `text`), `LOG_FILE` (empty = screen only).
+With every variant `slog` stays the global logger: the rest of the code (handlers, db, auth) uses `slog.Info/Error` and doesn't change. zerolog, zap and charm also return the native logger for whoever wants it.
 
-In main, come prima istruzione:
+In main, as the first statement:
 ```go
 	closeLog := logger.Setup() // zerolog/zap/charm: _, closeLog := logger.Setup()
 	defer closeLog()
 ```
-import `{{MODULE}}/internal/logger`. `os.Exit` salta il `defer`: va bene, lumberjack scrive senza buffer.
+import `{{MODULE}}/internal/logger`. `os.Exit` skips the `defer`: that's fine, lumberjack writes unbuffered.
 
-### [variante slog] (verificato)
+### [slog variant]
 ```go
 package logger
 
@@ -55,7 +57,7 @@ import (
 	"gopkg.in/natefinch/lumberjack.v2"
 )
 
-// Setup configura slog come logger globale. Schermo sempre; con LOG_FILE anche file con rotazione.
+// Setup configures slog as the global logger. Always to screen; with LOG_FILE also to a rotating file.
 // LOG_LEVEL: debug|info|warn|error (default info). LOG_FORMAT: text|json (default text).
 func Setup() (close func() error) {
 	var level slog.Level
@@ -65,7 +67,7 @@ func Setup() (close func() error) {
 	var w io.Writer = os.Stdout
 	close = func() error { return nil }
 	if path := os.Getenv("LOG_FILE"); path != "" {
-		f := &lumberjack.Logger{Filename: path, MaxSize: 100, MaxBackups: 5, MaxAge: 30, Compress: true} // MB, file, giorni
+		f := &lumberjack.Logger{Filename: path, MaxSize: 100, MaxBackups: 5, MaxAge: 30, Compress: true} // MB, files, days
 		w, close = io.MultiWriter(os.Stdout, f), f.Close
 	}
 	opts := &slog.HandlerOptions{Level: level}
@@ -77,9 +79,9 @@ func Setup() (close func() error) {
 	return close
 }
 ```
-Schermo e file hanno lo stesso formato (`LOG_FORMAT`).
+Screen and file share the same format (`LOG_FORMAT`).
 
-### [variante zerolog] (verificato)
+### [zerolog variant]
 `go get github.com/rs/zerolog github.com/samber/slog-zerolog/v2`.
 ```go
 package logger
@@ -94,8 +96,8 @@ import (
 	"gopkg.in/natefinch/lumberjack.v2"
 )
 
-// Setup crea il logger zerolog e lo collega a slog, così il resto del codice usa slog.
-// Schermo sempre (leggibile con LOG_FORMAT=text, default); con LOG_FILE anche file JSON con rotazione.
+// Setup creates the zerolog logger and bridges slog to it, so the rest of the code uses slog.
+// Always to screen (human-readable with LOG_FORMAT=text, the default); with LOG_FILE also to a rotating JSON file.
 func Setup() (zerolog.Logger, func() error) {
 	level, err := zerolog.ParseLevel(os.Getenv("LOG_LEVEL"))
 	if err != nil || level == zerolog.NoLevel {
@@ -116,9 +118,9 @@ func Setup() (zerolog.Logger, func() error) {
 	return zl, close
 }
 ```
-`NoTimestamp: true` evita il campo `time` doppio (lo mette già `zl`). Il livello lo filtra zerolog.
+`NoTimestamp: true` avoids a duplicate `time` field (`zl` already adds it). zerolog does the level filtering.
 
-### [variante zap] (verificato)
+### [zap variant]
 `go get go.uber.org/zap go.uber.org/zap/exp`.
 ```go
 package logger
@@ -133,8 +135,8 @@ import (
 	"gopkg.in/natefinch/lumberjack.v2"
 )
 
-// Setup crea il logger zap e lo collega a slog, così il resto del codice usa slog.
-// Schermo sempre (console con LOG_FORMAT=text, default); con LOG_FILE anche file JSON con rotazione.
+// Setup creates the zap logger and bridges slog to it, so the rest of the code uses slog.
+// Always to screen (console with LOG_FORMAT=text, the default); with LOG_FILE also to a rotating JSON file.
 func Setup() (*zap.Logger, func() error) {
 	level, err := zapcore.ParseLevel(os.Getenv("LOG_LEVEL"))
 	if err != nil {
@@ -159,8 +161,8 @@ func Setup() (*zap.Logger, func() error) {
 }
 ```
 
-### [variante charm] (verificato)
-`go get github.com/charmbracelet/log`. Richiede Go ≥ 1.26 (`slog.NewMultiHandler`): con `go=` < 1.26 dillo e proponi un'altra variante.
+### [charm variant]
+`go get github.com/charmbracelet/log`. Requires Go ≥ 1.26 (`slog.NewMultiHandler`): with `go=` < 1.26 say so and propose another variant.
 ```go
 package logger
 
@@ -173,8 +175,8 @@ import (
 	"gopkg.in/natefinch/lumberjack.v2"
 )
 
-// Setup crea il logger charm e lo collega a slog, così il resto del codice usa slog.
-// Schermo sempre (colorato con LOG_FORMAT=text, default); con LOG_FILE anche file JSON con rotazione.
+// Setup creates the charm logger and bridges slog to it, so the rest of the code uses slog.
+// Always to screen (colored with LOG_FORMAT=text, the default); with LOG_FILE also to a rotating JSON file.
 func Setup() (*log.Logger, func() error) {
 	level, err := log.ParseLevel(os.Getenv("LOG_LEVEL"))
 	if err != nil {
@@ -196,16 +198,23 @@ func Setup() (*log.Logger, func() error) {
 	return screen, close
 }
 ```
-`*log.Logger` di charm è già uno `slog.Handler`: niente bridge. I colori compaiono solo su terminale (in Docker e nei file no).
+charm's `*log.Logger` is already an `slog.Handler`: no bridge. Colors appear only on a terminal (not in Docker nor in files).
 
-### [variante Other] logger scelto dall'utente
-Stessa forma: `Setup()` legge le tre env, scrive su stdout + lumberjack con `LOG_FILE`, e collega slog con l'handler slog del logger se esiste (cercalo su pkg.go.dev). Se non esiste, dillo all'utente: o il codice generato usa il logger nativo al posto di `slog.*`, o si scrive un piccolo `slog.Handler`.
+### [Other variant] logger chosen by the user
+Same shape: `Setup()` reads the three env vars, writes to stdout + lumberjack with `LOG_FILE`, and bridges slog through the logger's slog handler if one exists (look it up on pkg.go.dev). If none exists, tell the user: either the generated code uses the native logger instead of `slog.*`, or a small `slog.Handler` gets written.
 
 ---
 
-## 1. web/static/
+## 1. Static files
 
-### [variante static=embed] web/static/static.go
+Modes (`static=`):
+- `disk` (default): the server reads `STATIC_DIR` (default `web/static`) for everything;
+- `embed`: everything in the binary;
+- `hybrid`: the types in `static_embed` are in the binary, everything else from `STATIC_DIR`, in production too; with air (`-tags dev`) everything from disk.
+
+Extra folders (`static_dirs`) can change the mode: all folders embedded → `embed`, none → `disk`, a mix → `hybrid`. Every folder of a chosen type (`img/`, `fonts/`, `docs/`) and every extra folder is created with an empty `.gitkeep`.
+
+### [static=embed variant] web/static/static.go
 Vendored:
 ```go
 package static
@@ -215,17 +224,17 @@ import "embed"
 //go:embed css/output.css js
 var FS embed.FS
 ```
-CDN senza bundler: `//go:embed css/output.css`. CDN con TS/JS: `//go:embed css/output.css js` (`js` contiene `app.js` generato). CSS puro: `css` al posto di `css/output.css`.
-Gli asset generati non esistono in un clone pulito: `go build` fallisce con `pattern ...: no matching files` finché non gira `generate`. Scrivilo nel README.
+CDN without a bundler: `//go:embed css/output.css`. CDN with TS/JS: `//go:embed css/output.css js` (`js` holds the generated `app.js`). Plain CSS: `css` instead of `css/output.css`.
+Generated assets don't exist in a clean clone: `go build` fails with `pattern ...: no matching files` until `generate` runs. Say so in the README.
 
-### [variante static=disk]
-Niente `static.go`: il server legge `STATIC_DIR` (default `web/static`, relativo alla cartella da cui parte). Nelle route di §3 usa il file server di disco al posto di `static.FS`:
+### [static=disk variant]
+No `static.go`: the server reads `STATIC_DIR` (default `web/static`, relative to the folder it starts from). In the §3 routes use the disk file server instead of `static.FS`:
 `http.StripPrefix("/static/", http.FileServer(http.Dir(getenv("STATIC_DIR", "web/static"))))`
-e togli l'import di `{{MODULE}}/web/static`. Nel Dockerfile copia gli asset accanto al binario (§7). Viene servita tutta la cartella, sorgenti come `input.css` compresi: niente segreti in `web/static`.
+and remove the `{{MODULE}}/web/static` import. In the Dockerfile copy the assets next to the binary (§7). The whole folder is served: no secrets or sources in `web/static` (sources live in `web/src`).
 
-### [variante static=hybrid] (verificato)
-Embed nella build normale; con `-tags dev` (air) legge da disco, così le modifiche a CSS/JS non richiedono di ricompilare Go.
-`web/static/static.go`:
+### [static=hybrid variant]
+With `-tags dev` (air) everything is read from disk, so CSS/JS changes don't require recompiling Go.
+`web/static/static.go` (example: CSS + JS and images embedded):
 ```go
 //go:build !dev
 
@@ -236,11 +245,14 @@ import (
 	"io/fs"
 )
 
-//go:embed css/output.css js
+//go:embed css/output.css js all:img
 var embedded embed.FS
 
-// FS: asset embedded nel binario (build normale).
+// FS: the embedded types, served from the binary (normal build).
 var FS fs.FS = embedded
+
+// EmbeddedDirs: the folders served from FS; everything else comes from STATIC_DIR.
+var EmbeddedDirs = []string{"css", "js", "img"}
 ```
 `web/static/static_dev.go`:
 ```go
@@ -250,19 +262,29 @@ package static
 
 import "os"
 
-// FS: asset letti da disco con -tags dev (air), senza ricompilare per CSS/JS.
+// FS: assets read from disk with -tags dev (air), no recompiling for CSS/JS.
 var FS = os.DirFS("web/static")
-```
-Pattern `//go:embed` come nella variante embed. Le route di §3 non cambiano (`http.FileServerFS` accetta `fs.FS`). air: §6.
 
-### web/static/css/input.css
+// EmbeddedDirs: same list as static.go, so the routes don't change in dev.
+var EmbeddedDirs = []string{"css", "js", "img"}
+```
+`//go:embed` patterns, one per embedded type:
+- CSS + JS: as in the embed variant (`css/output.css js`; plain CSS `css`; CDN without a bundler only the CSS). `EmbeddedDirs`: `"css"` and, if embedded, `"js"`.
+- images, fonts, documents: `all:img`, `all:fonts`, `all:docs`; extra folders `all:<path>`. `all:` because a folder with only `.gitkeep` has no embeddable files without it (`.gitkeep` is then served too: harmless).
+Routes: §3, `[hybrid]` block. Dockerfile: §7. air: §6.
+
+### Extra folders
+Asked as `<path> embed|disk`, one per line. `<path>` is relative to `web/static` (e.g. `uploads`, `media/video`), characters `[A-Za-z0-9_/-]`, no `..`, no leading `/`; the URL mirrors the path (`web/static/<path>` → `/static/<path>/`).
+`mkdir -p web/static/<path>` + empty `.gitkeep`. `disk`: nothing else, `/static/<path>/` is served from `STATIC_DIR`. `embed` with `static=embed`: add `all:<path>` to the `//go:embed` line. `embed` with `static=hybrid`: `all:<path>` in `//go:embed` and `"<path>"` in `EmbeddedDirs` (both files).
+
+### web/src/css/input.css
 ```css
 @import "tailwindcss";
 @source "../../views";
 ```
-(`@source` è relativo al file CSS: `web/static/css` → `web/views`.)
+(`@source` is relative to the CSS file: `web/src/css` → `web/views`.) Sources stay out of `web/static`, so they are not served.
 
-### JS vendored
+### Vendored JS
 ```bash
 mkdir -p web/static/js
 curl -sSfLo web/static/js/htmx.min.js https://cdn.jsdelivr.net/npm/htmx.org@{{HTMX_VERSION}}/dist/htmx.min.js
@@ -279,7 +301,7 @@ package views
 
 templ Layout(title string) {
 	<!DOCTYPE html>
-	<html lang="it">
+	<html lang="en">
 		<head>
 			<meta charset="utf-8"/>
 			<meta name="viewport" content="width=device-width, initial-scale=1"/>
@@ -294,22 +316,22 @@ templ Layout(title string) {
 	</html>
 }
 ```
-Con TS/JS aggiungi dopo i due script `<script src="/static/js/app.js" defer></script>` (`frontend.md` §3; con JS libs npm è l'unico script).
-**[variante CDN]** sostituisci i due `<script>` con:
+With TS/JS add `<script src="/static/js/app.js" defer></script>` after the two scripts (`frontend.md` §3; with npm JS libs it's the only script).
+**[CDN variant]** replace the two `<script>`s with:
 ```templ
 			<script src="https://cdn.jsdelivr.net/npm/htmx.org@{{HTMX_VERSION}}/dist/htmx.min.js" defer></script>
 			<script src="https://cdn.jsdelivr.net/npm/alpinejs@{{ALPINE_VERSION}}/dist/cdn.min.js" defer></script>
 ```
 
 ### web/views/home.templ
-`HomeData` raccoglie tutto ciò che la home mostra, così la firma di `Home` non cambia con le scelte. Tieni i campi delle scelte fatte e togli le righe marcate delle altre.
+`HomeData` gathers everything the home page shows, so `Home`'s signature doesn't change with the choices. Keep the fields of the choices made and remove the lines marked for the others.
 ```templ
 package views
 
 import "strconv" // [sessions]
 
 type HomeData struct {
-	Message  string // "Hello, world!": dal DB se c'è, altrimenti fisso
+	Message  string // "Hello, world!": from the DB if there is one, fixed otherwise
 	Visits   int    // [sessions]
 	LoggedIn bool   // [login]
 }
@@ -319,9 +341,9 @@ templ Home(d HomeData) {
 	@Layout("{{NAME}}", d.LoggedIn) { // [login]
 		<main class="mx-auto max-w-xl space-y-6 p-8">
 			<h1 class="text-3xl font-bold">{ d.Message }</h1>
-			<p>Visite in questa sessione: { strconv.Itoa(d.Visits) }</p> <!-- [sessions] -->
+			<p>Visits in this session: { strconv.Itoa(d.Visits) }</p> <!-- [sessions] -->
 			<button hx-post="/clicked" hx-swap="outerHTML" class="rounded bg-blue-600 px-4 py-2 text-white hover:bg-blue-700">
-				Prova HTMX
+				Try HTMX
 			</button>
 			<div x-data="{ count: 0 }">
 				<button x-on:click="count++" class="rounded bg-emerald-600 px-4 py-2 text-white hover:bg-emerald-700">
@@ -333,28 +355,30 @@ templ Home(d HomeData) {
 }
 
 templ Clicked(message string) {
-	<p class="font-medium text-blue-700">{ message } (risposta del server via HTMX)</p>
+	<p class="font-medium text-blue-700">{ message } (server response via HTMX)</p>
 }
 ```
-I marcatori `// [x]` e `<!-- [x] -->` servono solo a chi genera: non restano nei file. `[!x]` = solo se `x` **non** è scelto.
-Usa `x-on:click`, non `@click`: in templ `@` introduce una chiamata a componente.
-Con login `Layout` riceve anche `loggedIn` (navbar, `sessions.md` §4). Con daisyUI/shadcn-templ cambiano le classi/componenti: vedi `ui.md`.
+The `// [x]` and `<!-- [x] -->` markers are only for the generator: they don't stay in the files. `[!x]` = only if `x` is **not** chosen.
+Use `x-on:click`, not `@click`: in templ `@` introduces a component call.
+With login `Layout` also receives `loggedIn` (navbar, `sessions.md` §4). With daisyUI/shadcn-templ the classes/components change: see `ui.md`.
 
 ---
 
 ## 3. Handlers, main, CSRF
 
-`http.NewCrossOriginProtection()` (Go 1.25) è sempre incluso, come handler più esterno: rifiuta con 403 le richieste non-safe (POST, PUT, DELETE…) cross-origin in base a `Sec-Fetch-Site`/`Origin`. Le GET passano.
+`http.NewCrossOriginProtection()` (Go 1.25) is always included, as the outermost handler: it rejects with 403 cross-origin non-safe requests (POST, PUT, DELETE…) based on `Sec-Fetch-Site`/`Origin`. GETs pass.
 
-Questa è l'**unica** versione di `handlers.go` e `main.go`, per tutti i tipi e le scelte. Tieni le righe e i blocchi delle scelte fatte e togli quelli marcati per le altre. Marcatori:
-- `[web]` / `[api]`: tipo di progetto;
-- `[db]`: qualsiasi DB; `[sql]`: DB SQL; `[sqlc]` / `[database/sql]`: accesso SQL; `[mongo]`, `[redis]`;
-- `[sessions]` (anche con login), `[login]`, `[oauth]`;
-- `[embed]`: static embed o hybrid; `[disk]`: static da disco.
+This is the **single** version of `handlers.go` and `main.go`, for all types and choices. Keep the lines and blocks of the choices made and remove those marked for the others. Markers:
+- `[web]` / `[api]`: project type;
+- `[db]`: any DB; `[sql]`: SQL DB; `[postgres]`, `[sqlite]`, `[mysql]`: SQL engine; `[sqlc]` / `[database/sql]`: SQL access; `[mongo]`, `[redis]`;
+- `[slog]`: slog logger (`[!slog]`: the others);
+- `[!x]`: the line stays when `x` was NOT chosen; several markers on one line must all hold.
+- `[sessions]` (also with login), `[login]`, `[oauth]`;
+- `[embed]`: embed or hybrid static; `[hybrid]`: hybrid static; `[disk]`: static from disk.
 
-I blocchi propri di ogni scelta (`auth.go`, `oauth.go`, `db.go`, store) stanno nei rispettivi reference. Gli handler di login e OAuth si aggiungono in fondo a `handlers.go` (`sessions.md` §4, `oauth.md` §6).
+The blocks specific to each choice (`auth.go`, `oauth.go`, `db.go`, stores) live in their references. The login and OAuth handlers are appended at the bottom of `handlers.go` (`sessions.md` §4, `oauth.md` §6).
 
-`Handler` non conosce il DB: riceve `hello`, la funzione che produce il messaggio della demo. Così test e handler non cambiano con il motore scelto.
+`Handler` doesn't know about the DB: it receives `hello`, the function that produces the demo message. This way tests and handlers don't change with the chosen engine.
 
 ### internal/handlers/handlers.go
 ```go
@@ -373,7 +397,7 @@ import (
 	"{{MODULE}}/web/views"     // [web]
 )
 
-// Hello produce il messaggio della demo: query di prova sul DB, oppure testo fisso senza DB (main.go).
+// Hello produces the demo message: a test query on the DB, or fixed text without a DB (main.go).
 type Hello func(ctx context.Context) (string, error)
 
 type Handler struct {
@@ -426,7 +450,7 @@ func (h *Handler) message(w http.ResponseWriter, r *http.Request) (string, bool)
 	msg, err := h.hello(r.Context())
 	if err != nil {
 		slog.Error("hello", "err", err)
-		http.Error(w, "database non raggiungibile", http.StatusServiceUnavailable)
+		http.Error(w, "database unreachable", http.StatusServiceUnavailable)
 		return "", false
 	}
 	return msg, true
@@ -442,8 +466,8 @@ func render(w http.ResponseWriter, r *http.Request, status int, c templ.Componen
 }
 ```
 
-### cmd/server/main.go (verificato)
-`go get github.com/joho/godotenv`. `godotenv.Load()` legge `.env` se c'è e non sovrascrive le variabili già nell'ambiente (in Docker valgono `environment:` ed `env_file`). Un `.env` assente non è un errore; uno malformato sì.
+### cmd/server/main.go
+`go get github.com/joho/godotenv`. `godotenv.Load()` reads `.env` if present and doesn't override variables already in the environment (in Docker `environment:` and `env_file` apply). A missing `.env` is not an error; a malformed one is.
 ```go
 package main
 
@@ -457,36 +481,43 @@ import (
 	"os"
 	"time"
 
-	"github.com/alexedwards/scs/v2" // [sessions] (+ import dello store, sessions.md §2)
+	"github.com/alexedwards/scs/goredisstore" // [sessions][redis]
+	"github.com/alexedwards/scs/mysqlstore"   // [sessions][mysql][!redis]
+	"github.com/alexedwards/scs/postgresstore" // [sessions][postgres][!redis]
+	"github.com/alexedwards/scs/sqlite3store" // [sessions][sqlite][!redis]
+	"github.com/alexedwards/scs/v2" // [sessions]
 	"github.com/joho/godotenv"
 
-	"{{MODULE}}/internal/auth"  // [login]
+	"{{MODULE}}/internal/auth" // [login]
 	"{{MODULE}}/internal/cache" // [redis]
-	"{{MODULE}}/internal/db"    // [db]
+	"{{MODULE}}/internal/db" // [db]
 	"{{MODULE}}/internal/handlers"
 	"{{MODULE}}/internal/logger"
 	"{{MODULE}}/internal/store" // [sqlc]
-	"{{MODULE}}/web/static"     // [embed]
+	"{{MODULE}}/web/static" // [embed]
 )
 
-var version = "dev" // sovrascritta da -ldflags "-X main.version=..."
+var version = "dev" // overridden by -ldflags "-X main.version=..."
 
 func main() {
 	if err := godotenv.Load(); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		slog.Error("env", "err", err)
 		os.Exit(1)
 	}
-	closeLog := logger.Setup() // zerolog/zap/charm: _, closeLog := logger.Setup()
+	closeLog := logger.Setup() // [slog]
+	_, closeLog := logger.Setup() // [!slog]
 	defer closeLog()
 	ctx := context.Background() // [db]
 	addr := ":" + getenv("PORT", "8080")
 
-	// senza DB: messaggio fisso e /healthz senza ping
+	// without a DB: fixed message and /healthz without ping
 	hello := func(context.Context) (string, error) { return "Hello, world!", nil }
 	var ping func(context.Context) error
 
-	// [sql] DSN default: database-sql.md
-	conn, err := db.Open(ctx, getenv("DATABASE_URL", "<DSN default>"))
+	// [sql]
+	conn, err := db.Open(ctx, getenv("DATABASE_URL", "file:{{DB_NAME}}.db?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)")) // [sqlite]
+	conn, err := db.Open(ctx, getenv("DATABASE_URL", "postgres://{{DB_USER}}:{{DB_PASSWORD}}@localhost:5432/{{DB_NAME}}?sslmode=disable")) // [postgres]
+	conn, err := db.Open(ctx, getenv("DATABASE_URL", "{{DB_USER}}:{{DB_PASSWORD}}@tcp(localhost:3306)/{{DB_NAME}}?parseTime=true&multiStatements=true")) // [mysql]
 	if err != nil {
 		slog.Error("db", "err", err)
 		os.Exit(1)
@@ -497,7 +528,10 @@ func main() {
 	hello = db.Hello(conn)        // [database/sql]
 
 	// [mongo]
-	client, mdb, err := db.Connect(ctx, getenv("MONGODB_URI", "mongodb://localhost:27017"), "{{NAME}}")
+	client, _, err := db.Connect(ctx, getenv("MONGODB_URI", "mongodb://{{DB_USER}}:{{DB_PASSWORD}}@localhost:27017/?authSource=admin"), "{{DB_NAME}}") // [!oauth][!sessions]
+	client, _, err := db.Connect(ctx, getenv("MONGODB_URI", "mongodb://{{DB_USER}}:{{DB_PASSWORD}}@localhost:27017/?authSource=admin"), "{{DB_NAME}}") // [!oauth][sessions][redis]
+	client, mdb, err := db.Connect(ctx, getenv("MONGODB_URI", "mongodb://{{DB_USER}}:{{DB_PASSWORD}}@localhost:27017/?authSource=admin"), "{{DB_NAME}}") // [oauth]
+	client, mdb, err := db.Connect(ctx, getenv("MONGODB_URI", "mongodb://{{DB_USER}}:{{DB_PASSWORD}}@localhost:27017/?authSource=admin"), "{{DB_NAME}}") // [!oauth][sessions][!redis]
 	if err != nil {
 		slog.Error("mongo", "err", err)
 		os.Exit(1)
@@ -516,25 +550,45 @@ func main() {
 
 	// [sessions]
 	sm := scs.New()
-	sm.Store = postgresstore.New(conn) // store secondo DB/Redis: sessions.md §2 (memstore: nessuna riga)
+	sm.Store = postgresstore.New(conn) // [postgres][!redis]
+	sm.Store = sqlite3store.New(conn)  // [sqlite][!redis]
+	sm.Store = mysqlstore.New(conn)    // [mysql][!redis]
+	sm.Store = goredisstore.New(rdb)   // [redis]
+	// shortcut: in-memory sessions (memstore), lost on restart and not shared between instances; switch to a DB/Redis store in production. // [!db][!redis]
 	sm.Lifetime = 24 * time.Hour
-	sm.Cookie.Secure = os.Getenv("COOKIE_SECURE") == "true" // true in produzione (HTTPS)
+	sm.Cookie.Secure = os.Getenv("COOKIE_SECURE") == "true" // true in production (HTTPS)
+
+	// [sessions][mongo][!redis]
+	mongoStore, err := db.NewMongoStore(ctx, mdb)
+	if err != nil {
+		slog.Error("sessions", "err", err)
+		os.Exit(1)
+	}
+	sm.Store = mongoStore
 
 	a := auth.New(sm) // [login]
-	// [oauth] Mongo: auth.MongoUsers{Users: mdb.Collection("users"), Identities: mdb.Collection("identities")}
-	users := auth.SQLUsers{DB: conn}
+
+	// [oauth]
+	users := auth.SQLUsers{DB: conn} // [sql]
+	users := auth.MongoUsers{Users: mdb.Collection("users"), Identities: mdb.Collection("identities")} // [mongo]
 	a.WithOAuth(users, users, auth.LoadProviders(ctx, sm, getenv("OAUTH_REDIRECT_BASE", "http://localhost:8080")))
 
 	h := handlers.New(hello, sm, a) // [login]
-	h := handlers.New(hello, sm) // [sessions][!login]
-	h := handlers.New(hello) // [!sessions]
+	h := handlers.New(hello, sm)    // [sessions][!login]
+	h := handlers.New(hello)        // [!sessions]
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthz(ping))
 	mux.HandleFunc("GET /{$}", h.Home)
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static.FS)))                     // [web][embed]
+	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static.FS))) // [web][embed][!hybrid]
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.Dir(getenv("STATIC_DIR", "web/static"))))) // [web][disk]
-	mux.HandleFunc("POST /clicked", h.Clicked)                                                                  // [web]
+	// [web][hybrid]
+	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.Dir(getenv("STATIC_DIR", "web/static")))))
+	for _, d := range static.EmbeddedDirs { // longer pattern wins: these folders come from the binary
+		mux.Handle("GET /static/"+d+"/", http.StripPrefix("/static/", http.FileServerFS(static.FS)))
+	}
+
+	mux.HandleFunc("POST /clicked", h.Clicked) // [web]
 	// [login]
 	mux.HandleFunc("GET /login", h.LoginPage)
 	mux.HandleFunc("POST /login", h.Login)
@@ -546,7 +600,7 @@ func main() {
 
 	var handler http.Handler = mux
 	handler = sm.LoadAndSave(handler) // [sessions]
-	// CrossOriginProtection, sempre il più esterno: blocca POST/PUT/DELETE cross-origin (CSRF) via Sec-Fetch-Site/Origin.
+	// CrossOriginProtection, always outermost: blocks cross-origin POST/PUT/DELETE (CSRF) via Sec-Fetch-Site/Origin.
 	handler = http.NewCrossOriginProtection().Handler(handler)
 
 	slog.Info("listening", "addr", addr, "version", version)
@@ -556,7 +610,7 @@ func main() {
 	}
 }
 
-// healthz riporta versione e, con un DB, l'esito del ping (503 se fallisce).
+// healthz reports the version and, with a DB, the ping result (503 if it fails).
 func healthz(ping func(context.Context) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		res, status := map[string]string{"status": "ok", "version": version}, http.StatusOK
@@ -582,16 +636,16 @@ func getenv(k, def string) string {
 	return def
 }
 ```
-- Le due righe "senza DB" restano sempre: sono il default che il blocco del DB sovrascrive (`ping` nil → `/healthz` senza `db`). Con un DB puoi anche fonderle (`hello := store.New(conn).Hello`).
-- Lo store delle sessioni ha bisogno del suo import (`github.com/alexedwards/scs/postgresstore`, `sqlite3store`, `mysqlstore`, `goredisstore`: tabella di `sessions.md`).
-- Lancia `gofmt -w .` dopo aver tolto i marcatori (allineamento dei commenti).
-- Con Redis e un DB, lo store delle sessioni è Redis (`goredisstore.New(rdb)`).
-- `mdb` serve solo a OAuth con Mongo o a un `MongoStore` (sessions.md §2): altrimenti `client, _, err :=`.
-- Route protette: `mux.Handle("GET /x", a.RequireAuth(http.HandlerFunc(h.X)))`.
+- The two "without a DB" lines always stay: they are the default the DB block overrides (`ping` nil → `/healthz` without `db`).
+- Engine markers `[postgres]`, `[sqlite]`, `[mysql]` pick the default DSN (`database-sql.md` §1) and the session store (`sessions.md` §2). With Redis the session store is always Redis.
+- `mdb` is only needed for OAuth with Mongo or the `MongoStore`: otherwise `client, _, err :=`.
+- `[slog]` / `[!slog]`: slog's `Setup` returns only the close function, the others also return the logger.
+- Run `gofmt -w .` after removing the markers (comment alignment).
+- Protected routes: `mux.Handle("GET /x", a.RequireAuth(http.HandlerFunc(h.X)))`.
 
 ---
 
-## 4. Test
+## 4. Tests
 
 ### internal/handlers/handlers_test.go
 ```go
@@ -615,9 +669,9 @@ func hello(context.Context) (string, error) { return "Hello, world!", nil }
 
 type route func(*handlers.Handler, http.ResponseWriter, *http.Request)
 
-// serve costruisce l'Handler con la hello data ed esegue una richiesta, dietro le sessioni se ci sono.
+// serve builds the Handler with the given hello and runs a request, behind sessions if there are any.
 func serve(hello handlers.Hello, fn route, method, path string) *httptest.ResponseRecorder {
-	sm := scs.New() // [sessions] memstore: basta per i test
+	sm := scs.New() // [sessions] memstore: enough for tests
 	h := handlers.New(hello, sm, auth.New(sm)) // [login]
 	h := handlers.New(hello, sm) // [sessions][!login]
 	h := handlers.New(hello) // [!sessions]
@@ -643,48 +697,53 @@ func TestRoutes(t *testing.T) {
 	}
 }
 
-// Un DB irraggiungibile non deve dare 200.
+// An unreachable DB must not give 200.
 func TestHelloError(t *testing.T) {
 	down := func(context.Context) (string, error) { return "", errors.New("down") }
 	if rec := serve(down, (*handlers.Handler).Home, "GET", "/"); rec.Code != http.StatusServiceUnavailable {
-		t.Errorf("GET / con DB giù = %d, want 503", rec.Code)
+		t.Errorf("GET / with DB down = %d, want 503", rec.Code)
 	}
 }
 ```
-Con sessioni gli handler passano da `sm.LoadAndSave` (senza, `GetInt` va in panic: "no session data in context"). Il test del login demo è in `sessions.md` §5.
+With sessions the handlers go through `sm.LoadAndSave` (without it, `GetInt` panics: "no session data in context"). The demo login test is in `sessions.md` §5.
 
 ---
 
 ## 5. Task runner
 
-Comando CSS:
-- Standalone: `bin/tailwindcss -i web/static/css/input.css -o web/static/css/output.css --minify`
-- npm: `npx @tailwindcss/cli -i web/static/css/input.css -o web/static/css/output.css --minify`
+CSS command:
+- Standalone: `bin/tailwindcss -i web/src/css/input.css -o web/static/css/output.css --minify`
+- npm: `cd web/src && npx @tailwindcss/cli -i css/input.css -o ../static/css/output.css --minify`
 
-Ogni variante ha: `tools`, `templ`, `css`, `generate`, `build`, `run`, `test`, `dev`.
-- `build` passa sempre `-ldflags "-X main.version=<contenuto di VERSION>"`.
-- Con TS/JS: target `js` in `generate` (comando in `frontend.md`). SCSS / CSS puro: `css` cambia o sparisce (`frontend.md`).
-- Senza air: `dev` = `run` (con `static=hybrid`: `go run -tags dev ...`).
-- Con sqlc: target `sqlc` (`sqlc generate`) in testa a `generate`.
-- npm: `tools` = `test -d node_modules || npm install` (Taskfile: `sources: [package.json]`), niente download del binario. `package.json` per Tailwind npm senza webpack (verificato):
+One file for each chosen runner (`runner=just,make,...`), all with the same targets; the README shows the commands of the main one (just if chosen, otherwise the first in the order just · make · task).
+Each variant has: `tools`, `templ`, `css`, `generate`, `build`, `build-linux`, `run`, `test`, `dev`, `clean` (+ `docker`, `up`, `down` with Docker).
+- The version is a variable at the top of each file (`{{VERSION}}`, §0); `build` and `build-linux` pass `-ldflags "-X main.version=<version>"`.
+- `build-linux`: the binary for the container, built on the host after `generate`: `CGO_ENABLED=0 GOOS=linux GOARCH=$(go env GOARCH) go build -ldflags "-s -w -X main.version=<version>" -o bin/app-linux ./cmd/server`. Docker builds nothing (§7).
+- `clean`: `rm -rf bin tmp web/static/css/output.css web/static/js/app.js` (generated code `*_templ.go` and `internal/store` stays: it's committed).
+- With TS/JS: a `js` target at the end of `generate` (command in `frontend.md`). SCSS / plain CSS: `css` changes or goes away (`frontend.md`).
+- Without air: `dev` = `run` (with `static=hybrid`: `go run -tags dev ./cmd/server`).
+- With sqlc: an `sqlc` target at the start of `generate`.
+- `tools` exists only if something is downloaded or installed (Tailwind/Dart Sass/daisyUI binaries, npm); otherwise no `tools` and no dependency on it.
+- npm: the frontend root is `web/src` (`package.json`, `package-lock.json`, `node_modules/` there). `tools` = `test -d web/src/node_modules || npm --prefix web/src install` (Taskfile: `dir: web/src`, `sources: [package.json]`), no binary download. `web/src/package.json` for Tailwind npm without webpack:
   ```json
-  { "private": true, "devDependencies": { "tailwindcss": "{{TAILWIND_VERSION senza v}}", "@tailwindcss/cli": "{{TAILWIND_VERSION senza v}}" } }
+  { "private": true, "devDependencies": { "tailwindcss": "{{TAILWIND_VERSION without v}}", "@tailwindcss/cli": "{{TAILWIND_VERSION without v}}" } }
   ```
-  Con webpack unisci queste devDependencies a quelle di `frontend.md` §5. Il comando CSS (`npx @tailwindcss/cli ...`) va anche nel `pre_cmd` di air.
-- Senza nessun tool da scaricare (CSS puro + esbuild/nessun bundler): niente target `tools`; `dev:` senza dipendenze (`go tool air`, o senza air `dev: run`).
-- daisyUI standalone: `tools` scarica anche i file `.mjs` (vedi `ui.md`).
-- Con compose: target `up` (`docker compose -f deploy/docker-compose.yml up -d --build`) e `down` (`docker compose -f deploy/docker-compose.yml down`). Solo Dockerfile: target `docker` (`docker build -f deploy/Dockerfile -t {{NAME}} .`).
+  With webpack merge these devDependencies with those in `frontend.md` §5. The CSS command (`npx @tailwindcss/cli ...`) also goes in air's `pre_cmd`.
+- Standalone daisyUI: `tools` also downloads the `.mjs` files (`ui.md`). SCSS: `tools` downloads Dart Sass (`frontend.md` §2).
+- With Docker: a `docker` target (`docker build -f deploy/Dockerfile -t {{NAME}} .`, depends on `build-linux`). With compose also `up` (depends on `build-linux`, then `docker compose -f deploy/docker-compose.yml up -d --build`) and `down` (`docker compose -f deploy/docker-compose.yml down`).
+- With compose and a DB server (PostgreSQL, MySQL, MongoDB) or Redis: a `db` target that starts only those services and waits for their healthcheck, and `dev` depends on it (the app exits at startup without its DB). Services: `db` if there is a DB server, plus `redis` only with `redis=yes`. SQLite without Redis: no `db` target. Without compose: no target, the README gives the `docker run` command.
+  Recipes in §5.1.
 
-### [variante Makefile] (verificato)
+### [Makefile variant]
 ```make
-VERSION := $(shell cat VERSION)
+VERSION := {{VERSION}}
 TAILWIND_VERSION := {{TAILWIND_VERSION}}
 TAILWIND := bin/tailwindcss
 TW_OS := $(if $(filter Darwin,$(shell uname -s)),macos,linux)
 TW_ARCH := $(if $(filter arm64 aarch64,$(shell uname -m)),arm64,x64)
 COMPOSE := docker compose -f deploy/docker-compose.yml
 
-.PHONY: tools generate templ css build run test dev up down
+.PHONY: tools generate templ css build build-linux run test dev clean docker up down
 
 tools: $(TAILWIND)
 
@@ -699,10 +758,13 @@ templ:
 	go tool templ generate
 
 css: $(TAILWIND)
-	$(TAILWIND) -i web/static/css/input.css -o web/static/css/output.css --minify
+	$(TAILWIND) -i web/src/css/input.css -o web/static/css/output.css --minify
 
 build: generate
 	go build -ldflags "-X main.version=$(VERSION)" -o bin/app ./cmd/server
+
+build-linux: generate
+	CGO_ENABLED=0 GOOS=linux GOARCH=$$(go env GOARCH) go build -ldflags "-s -w -X main.version=$(VERSION)" -o bin/app-linux ./cmd/server
 
 run: build
 	./bin/app
@@ -713,20 +775,25 @@ test: generate
 dev: tools
 	go tool air
 
-up:
+clean:
+	rm -rf bin tmp web/static/css/output.css web/static/js/app.js
+
+docker: build-linux
+	docker build -f deploy/Dockerfile -t {{NAME}} .
+
+up: build-linux
 	$(COMPOSE) up -d --build
 
 down:
 	$(COMPOSE) down
 ```
 
-### [variante Taskfile.yml] (verificato con npm)
+### [Taskfile.yml variant]
 ```yaml
 version: "3"
 
 vars:
-  VERSION:
-    sh: cat VERSION
+  VERSION: {{VERSION}}
   TAILWIND_VERSION: {{TAILWIND_VERSION}}
   TW_OS: '{{if eq OS "darwin"}}macos{{else}}linux{{end}}'
   TW_ARCH: '{{if eq ARCH "arm64"}}arm64{{else}}x64{{end}}'
@@ -742,7 +809,7 @@ tasks:
   templ: go tool templ generate
   css:
     deps: [tools]
-    cmd: bin/tailwindcss -i web/static/css/input.css -o web/static/css/output.css --minify
+    cmd: bin/tailwindcss -i web/src/css/input.css -o web/static/css/output.css --minify
   generate:
     cmds:
       - task: templ
@@ -750,6 +817,9 @@ tasks:
   build:
     deps: [generate]
     cmd: go build -ldflags "-X main.version={{.VERSION}}" -o bin/app ./cmd/server
+  build-linux:
+    deps: [generate]
+    cmd: CGO_ENABLED=0 GOOS=linux GOARCH=$(go env GOARCH) go build -ldflags "-s -w -X main.version={{.VERSION}}" -o bin/app-linux ./cmd/server
   run:
     deps: [build]
     cmd: ./bin/app
@@ -759,16 +829,22 @@ tasks:
   dev:
     deps: [tools]
     cmd: go tool air
-  up: "{{.COMPOSE}} up -d --build"
+  clean: rm -rf bin tmp web/static/css/output.css web/static/js/app.js
+  docker:
+    deps: [build-linux]
+    cmd: docker build -f deploy/Dockerfile -t {{NAME}} .
+  up:
+    deps: [build-linux]
+    cmd: "{{.COMPOSE}} up -d --build"
   down: "{{.COMPOSE}} down"
 ```
-Qui `{{...}}` è sintassi Go template di Task, non un placeholder della skill (tranne `{{TAILWIND_VERSION}}` in `vars`).
-npm: togli le variabili Tailwind, `tools` diventa `sources: [package.json]` + `cmd: npm install`, `css` usa il comando npm.
-`generate` usa `cmds` in sequenza, non `deps`: con sqlc l'ordine conta.
+Here `{{...}}` is Task's Go template syntax, not a skill placeholder (except `{{VERSION}}`, `{{TAILWIND_VERSION}}` in `vars` and `{{NAME}}`).
+npm: remove the Tailwind variables, `tools` becomes `dir: web/src` + `sources: [package.json]` + `cmd: npm install`, `css` uses the npm command (`dir: web/src`).
+`generate` uses sequential `cmds`, not `deps`: with sqlc the order matters.
 
-### [variante justfile] (verificato)
+### [justfile variant]
 ```just
-version := trim(read("VERSION"))
+version := "{{VERSION}}"
 tailwind_version := "{{TAILWIND_VERSION}}"
 tailwind := "bin/tailwindcss"
 tw_os := if os() == "macos" { "macos" } else { "linux" }
@@ -784,12 +860,15 @@ templ:
     go tool templ generate
 
 css: tools
-    {{tailwind}} -i web/static/css/input.css -o web/static/css/output.css --minify
+    {{tailwind}} -i web/src/css/input.css -o web/static/css/output.css --minify
 
 generate: templ css
 
 build: generate
     go build -ldflags "-X main.version={{version}}" -o bin/app ./cmd/server
+
+build-linux: generate
+    CGO_ENABLED=0 GOOS=linux GOARCH=$(go env GOARCH) go build -ldflags "-s -w -X main.version={{version}}" -o bin/app-linux ./cmd/server
 
 run: build
     ./bin/app
@@ -800,27 +879,110 @@ test: generate
 dev: tools
     go tool air
 
-up:
+clean:
+    rm -rf bin tmp web/static/css/output.css web/static/js/app.js
+
+docker: build-linux
+    docker build -f deploy/Dockerfile -t {{NAME}} .
+
+up: build-linux
     {{compose}} up -d --build
 
 down:
     {{compose}} down
 ```
-Anche qui `{{...}}` è interpolazione di just, tranne `{{TAILWIND_VERSION}}`.
-Ricette da aggiungere secondo le scelte (verificato; stesso schema in Makefile e Taskfile):
-```just
-tools:   # con npm (webpack, Tailwind npm, JS libs npm), in aggiunta alla riga Tailwind
-    @test -d node_modules || npm install
+Here too `{{...}}` is just's interpolation, except `{{VERSION}}`, `{{TAILWIND_VERSION}}` and `{{NAME}}`.
+### 5.1 Additions (same in every runner)
 
-sqlc:    # con sqlc
+Order of `generate`: `sqlc`, `templ`, `css`, `js` (only the targets that exist). Make runs prerequisites left to right (no `-j`); Taskfile uses sequential `cmds`.
+
+npm (webpack, Tailwind npm, npm JS libs), in `tools` next to the binary downloads:
+```just
+tools:
+    @test -d web/src/node_modules || npm --prefix web/src install
+```
+```make
+tools: web/src/node_modules
+
+web/src/node_modules: web/src/package.json
+	npm --prefix web/src install
+	touch $@
+```
+```yaml
+  tools:
+    dir: web/src
+    sources: [package.json]
+    cmd: npm install
+```
+sqlc:
+```just
+sqlc:
     sqlc generate
 
-js: tools    # con TS/JS: comando di frontend.md §3-§5
-    npx webpack --mode production
-
-generate: sqlc templ css js    # solo i target presenti, in quest'ordine
+generate: sqlc templ css
 ```
-Senza compose togli `compose`/`up`/`down` da tutte le varianti.
+```make
+sqlc:
+	sqlc generate
+
+generate: sqlc templ css
+```
+```yaml
+  sqlc: sqlc generate
+  generate:
+    cmds:
+      - task: sqlc
+      - task: templ
+      - task: css
+```
+js (webpack shown; esbuild / copy: `frontend.md` §3-§4):
+```just
+js: tools
+    cd web/src && npx webpack --mode production
+
+generate: templ css js
+```
+```make
+js: tools
+	cd web/src && npx webpack --mode production
+
+generate: templ css js
+```
+```yaml
+  js:
+    deps: [tools]
+    dir: web/src
+    cmd: npx webpack --mode production
+  generate:
+    cmds:
+      - task: templ
+      - task: css
+      - task: js
+```
+db (compose + DB server or Redis; services: `db` with a DB server, `redis` with `redis=yes`):
+```just
+db:
+    {{compose}} up -d --wait db redis
+
+dev: db tools
+    go tool air
+```
+```make
+db:
+	$(COMPOSE) up -d --wait db redis
+
+dev: db tools
+	go tool air
+```
+```yaml
+  db: "{{.COMPOSE}} up -d --wait db redis"
+  dev:
+    deps: [db, tools]
+    cmd: go tool air
+```
+Make: add `sqlc`, `js`, `db` to `.PHONY`. With `static=hybrid` and air, `dev` stays `go tool air` (the `-tags dev` is in `.air.toml`).
+
+Without compose remove `compose`/`up`/`down` from all variants; without Docker also `docker` (`build-linux` stays).
 
 ---
 
@@ -830,95 +992,58 @@ root = "."
 tmp_dir = "tmp"
 
 [build]
-  pre_cmd = ["go tool templ generate", "<comando CSS>"]
-  cmd = "go build -ldflags \"-X main.version=$(cat VERSION)-dev\" -o ./tmp/main ./cmd/server"
+  pre_cmd = ["go tool templ generate", "<CSS command>"]
+  cmd = "go build -ldflags \"-X main.version=dev\" -o ./tmp/main ./cmd/server"
   bin = "./tmp/main"
   include_ext = ["go", "templ", "css", "sql"]
-  exclude_dir = ["tmp", "bin", "node_modules", "internal/store"]
+  exclude_dir = ["tmp", "bin", "web/src/node_modules", "internal/store"]
   exclude_regex = ["_templ\\.go$", "output\\.css$"]
   delay = 200
 
 [misc]
   clean_on_exit = true
 ```
-`<comando CSS>` è quello di §5: con Tailwind standalone `bin/tailwindcss -i web/static/css/input.css -o web/static/css/output.css --minify` (SCSS: `frontend.md` §7; CSS puro: niente). Con sqlc aggiungi `"sqlc generate"` in testa a `pre_cmd`. Con TS/JS aggiungi il comando `js` a `pre_cmd` e `"ts"`, `"js"`, `"scss"` a `include_ext`; escludi `web/static/js/app.js` con `exclude_regex` (`"web/static/js/app\\.js$"`).
-Con `static=hybrid`: `cmd = "go build -tags dev ..."`; gli asset si leggono da disco, quindi dopo un cambio CSS/JS basta rigenerarli (es. `tailwindcss --watch` in un secondo terminale) senza riavviare.
-Con `static=disk` nessun cambio: il server legge sempre da disco.
-Nota: air come `go tool` aggiunge ~20 dipendenze indirette a go.mod (hugo incluso). Se all'utente dà fastidio: `go install github.com/air-verse/air@latest` e `air` al posto di `go tool air`.
+`<CSS command>` is the one in §5: with standalone Tailwind `bin/tailwindcss -i web/src/css/input.css -o web/static/css/output.css --minify` (SCSS: `frontend.md` §2; plain CSS: nothing). With sqlc add `"sqlc generate"` at the start of `pre_cmd`. With TS/JS add the `js` command to `pre_cmd` and `"ts"`, `"js"`, `"scss"` to `include_ext`; exclude `web/static/js/app.js` with `exclude_regex` (`"web/static/js/app\\.js$"`).
+With `static=hybrid`: `cmd = "go build -tags dev ..."`; all assets are read from disk, so after a CSS/JS change regenerating them is enough (e.g. `tailwindcss --watch` in a second terminal), no restart.
+With `static=disk` no change: the server always reads from disk.
+air is for local development only: the container runs the binary built by `build-linux` (§7).
+Note: air as a `go tool` adds ~20 indirect dependencies to go.mod (hugo included). If the user minds: `go install github.com/air-verse/air@latest` and `air` instead of `go tool air`.
 
 ---
 
 ## 7. Docker (`deploy/`)
 
-Verificato in compose con i preset minimal (hybrid), standard (webpack + PostgreSQL) e api, e con `static=disk` via `docker build`.
+Docker builds nothing: generate (templ, sqlc, CSS, JS) and the Go build run on the host, then the image only receives the artifacts. The task runner's `docker` and `up` targets depend on `build-linux` (§5), so `just up` is enough. air is for local hot reload only, never in the container.
 
-Il contesto di build è sempre la radice del progetto: `docker build -f deploy/Dockerfile .`. I `COPY` sono quindi relativi alla radice.
+The build context is the project root: `docker build -f deploy/Dockerfile .`. `COPY`s are therefore relative to the root.
 
-### deploy/Dockerfile [Tailwind standalone]
+### deploy/Dockerfile
 ```dockerfile
-FROM golang:{{GO_VERSION}}-bookworm AS build
-WORKDIR /src
-ARG TAILWIND_VERSION={{TAILWIND_VERSION}}
-ARG TARGETARCH
-RUN curl -sSfLo /usr/local/bin/tailwindcss \
-      "https://github.com/tailwindlabs/tailwindcss/releases/download/${TAILWIND_VERSION}/tailwindcss-linux-$([ "$TARGETARCH" = arm64 ] && echo arm64 || echo x64)" \
-    && chmod +x /usr/local/bin/tailwindcss
-COPY go.mod go.sum ./
-RUN go mod download
-COPY . .
-RUN go tool templ generate \
-    && tailwindcss -i web/static/css/input.css -o web/static/css/output.css --minify \
-    && CGO_ENABLED=0 go build -ldflags="-s -w -X main.version=$(cat VERSION)" -o /app ./cmd/server
-
 FROM gcr.io/distroless/static-debian12
-COPY --from=build /app /app
+COPY bin/app-linux /app
 EXPOSE 8080
 ENTRYPOINT ["/app"]
 ```
-Immagine bookworm (glibc) perché il binario Tailwind `linux-x64` non gira su Alpine/musl.
-Con esbuild aggiungi `&& go tool esbuild ...` (comando `js` di `frontend.md`) nello stesso `RUN`, prima di `go build`.
-`static=disk`: nello stage finale aggiungi
+`static=disk` and `static=hybrid` (assets read from disk) add before `EXPOSE`:
 ```dockerfile
-COPY --from=build /src/web/static /static
+COPY web/static /static
 ENV STATIC_DIR=/static
 ```
-`static=hybrid`: niente da cambiare (la build senza `-tags dev` usa embed).
-distroless gira come root: il volume SQLite `/data` è scrivibile. Con `:nonroot` va pre-creata `/data` con owner 65532 (es. `COPY --chown=65532:65532` di una dir vuota dallo stage build).
-daisyUI standalone: i `.mjs` sono in `.gitignore`, quindi scaricali nel Dockerfile prima della build CSS (stessi URL di `ui.md`).
-
-### deploy/Dockerfile [Tailwind npm]
-Aggiungi uno stage prima di `build` e togli il download del binario:
-```dockerfile
-FROM node:lts-slim AS css
-WORKDIR /src
-COPY package.json package-lock.json ./
-RUN npm ci
-COPY web/views ./web/views
-COPY web/static/css ./web/static/css
-# shadcn-templ: anche COPY web/components ./web/components
-RUN npx @tailwindcss/cli -i web/static/css/input.css -o web/static/css/output.css --minify
-```
-e nello stage `build`, dopo `COPY . .`: `COPY --from=css /src/web/static/css/output.css web/static/css/output.css`.
-
-sqlc: il codice in `internal/store` è committato, Docker non deve rigenerarlo.
+`static=embed` and the API type: only the binary.
+`bin/app-linux` is static (`CGO_ENABLED=0`, SQLite included: modernc is pure Go) for the host architecture (`GOARCH=$(go env GOARCH)`), the same as the local Docker daemon. For another architecture: `GOARCH=arm64` (or `amd64`) in `build-linux` and `docker build --platform linux/<arch>`.
+distroless runs as root: the SQLite volume `/data` is writable. With `:nonroot`, `/data` must be pre-created owned by 65532.
 
 ### deploy/Dockerfile.dockerignore
-Con BuildKit (default di `docker build` e compose) il file ignore accanto al Dockerfile, chiamato `<Dockerfile>.dockerignore`, sostituisce `.dockerignore` della radice. I pattern restano relativi al contesto (la radice).
+With BuildKit (the default for `docker build` and compose) the ignore file next to the Dockerfile, named `<Dockerfile>.dockerignore`, replaces the root `.dockerignore`. Patterns stay relative to the context (the root). Whitelist: only what the Dockerfile copies gets into the context.
 ```
-bin/
-tmp/
-node_modules/
-*.db
-logs/
-.git
-.env
-web/static/css/output.css
-web/static/js/app.js
+*
+!bin/app-linux
+!web/static
 ```
-Gli asset generati vanno esclusi: altrimenti `COPY . .` copia quelli locali e nasconde uno stage Docker mancante (in un clone pulito `/static/js/app.js` darebbe 404).
+With `static=embed` and API: only `*` and `!bin/app-linux`. With `static=hybrid` exclude the embedded folders after `!web/static` (later lines win), e.g. `web/static/css`, `web/static/js`: they are already in the binary. Secrets (`.env`) stay out because of the `*`.
 
 ### deploy/docker-compose.yml
-Senza DB:
+Without a DB:
 ```yaml
 name: {{NAME}}
 services:
@@ -927,34 +1052,33 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile
     ports: ["8080:8080"]
-    env_file: [{ path: ../.env, required: false }] # LOGIN_*, OAuth, LOG_*: dalla .env della radice se c'è
+    env_file: [{ path: ../.env, required: false }] # LOGIN_*, OAuth, LOG_*: from the root .env if present
     environment:
-      PORT: "8080" # vince sul PORT della .env locale
+      PORT: "8080" # wins over the PORT in the local .env
 ```
-- `env_file` con `required: false` (Compose ≥ 2.24): senza `.env` il servizio parte lo stesso. Va messo in ogni compose (anche quelli con DB di `database-sql.md` / `database-nosql.md`); le variabili in `environment:` hanno la precedenza.
-- `PORT: "8080"` in `environment:` è obbligatorio (verificato): senza, il `PORT` della `.env` locale entra nel container e non corrisponde più alla mappatura `ports:`.
-- `name:` è obbligatorio: senza, il nome del progetto compose è quello della cartella (`deploy`), uguale per tutti i progetti, e container e volumi collidono.
-- I path relativi (`context`, `env_file`, bind mount) partono da `deploy/`: `context: ..`; `dockerfile` è relativo al contesto. Un `env_file` della radice è `../.env`.
-- Comandi: `docker compose -f deploy/docker-compose.yml ...` (target `up`/`down` del task runner). Non aggiungere `--project-directory .`: sposterebbe la base dei path relativi e `context: ..` uscirebbe dal progetto.
+- `env_file` with `required: false` (Compose ≥ 2.24): without `.env` the service starts anyway. It goes in every compose file (including those with a DB in `database-sql.md` / `database-nosql.md`); variables in `environment:` take precedence.
+- `PORT: "8080"` in `environment:` is mandatory: without it, the `PORT` from the local `.env` gets into the container and no longer matches the `ports:` mapping.
+- `name:` is mandatory: without it, the compose project name is the folder's (`deploy`), the same for every project, and containers and volumes collide.
+- Relative paths (`context`, `env_file`, bind mounts) start from `deploy/`: `context: ..`; `dockerfile` is relative to the context. A root `env_file` is `../.env`.
+- Commands: `docker compose -f deploy/docker-compose.yml ...` (the task runner's `up`/`down` targets). Don't add `--project-directory .`: it would move the base of relative paths and `context: ..` would leave the project.
 
-Con DB: vedi `database-sql.md` (o `database-nosql.md`); il blocco `build` di `app` è sempre quello sopra.
+With a DB: see `database-sql.md` (or `database-nosql.md`); the `build` block of `app` is always the one above.
 
 ---
 
-## 8. .gitignore e .env.example
+## 8. .gitignore and .env.example
 
 ### .gitignore
 ```
 bin/
 tmp/
-node_modules/
 web/static/css/output.css
 .env
 logs/
 ```
-(`logs/` copre anche i file ruotati da lumberjack, es. `app-2026-11-25T10-00-00.000.log.gz`.)
-Con SQLite aggiungi `*.db`, `*.db-shm`, `*.db-wal`. Con daisyUI standalone `web/static/css/daisyui*.mjs`. Con TS/JS `web/static/js/app.js`. SCSS standalone: il binario sta già in `bin/`.
-I file `*_templ.go`, `internal/store/`, `web/components/`, `web/utils/` si committano: dopo un clone basta il target `generate` (CSS e, con TS/JS, `app.js`).
+(`logs/` also covers the files rotated by lumberjack, e.g. `app-2026-11-25T10-00-00.000.log.gz`.)
+With npm add `web/src/node_modules/`. With SQLite add `*.db`, `*.db-shm`, `*.db-wal`. With standalone daisyUI `web/src/css/daisyui*.mjs`. With TS/JS `web/static/js/app.js`. Standalone SCSS: the binary is already in `bin/`.
+The `*_templ.go` files, `internal/store/`, `web/components/`, `web/utils/` are committed: after a clone the `generate` target is enough (CSS and, with TS/JS, `app.js`).
 
 ### .env.example
 ```
@@ -963,5 +1087,20 @@ LOG_LEVEL=info
 LOG_FORMAT=text
 # LOG_FILE=logs/app.log
 ```
-Più `DATABASE_URL` con DB, `COOKIE_SECURE=false` con sessioni, `LOGIN_EMAIL`/`LOGIN_PASSWORD` con login, `STATIC_DIR=web/static` con `static=disk`, variabili OAuth (`oauth.md`).
-Il server la usa così: `cp .env.example .env` (letta da godotenv all'avvio, §3). `.env` è in `.gitignore` e in `Dockerfile.dockerignore`; in compose arriva con l'`env_file` opzionale (§7). In `.env` i DSN puntano a `localhost`; nel container valgono quelli di `environment:` in compose, che hanno la precedenza.
+Plus `DATABASE_URL` (`MONGODB_URI` with MongoDB) with a DB, equal to the default DSN in main (same `{{DB_*}}` as compose), `COOKIE_SECURE=false` with sessions, `LOGIN_EMAIL`/`LOGIN_PASSWORD` with login, `STATIC_DIR=web/static` with `static=disk` or `hybrid`, OAuth variables (`oauth.md`).
+The server uses it like this: `cp .env.example .env` (read by godotenv at startup, §3). `.env` is in `.gitignore` and outside the Docker context (whitelist, §7); in compose it arrives through the optional `env_file` (§7). In `.env` the DSNs point to `localhost`; in the container the ones in compose's `environment:` apply and take precedence.
+
+---
+
+## 9. Versions
+
+Resolve them at generation time and pin them in the files:
+```bash
+curl -s https://registry.npmjs.org/htmx.org/latest | grep -o '"version":"[^"]*"'
+curl -s https://registry.npmjs.org/alpinejs/latest | grep -o '"version":"[^"]*"'
+curl -s https://api.github.com/repos/tailwindlabs/tailwindcss/releases/latest | grep -o '"tag_name": *"[^"]*"'
+curl -s https://api.github.com/repos/saadeghi/daisyui/releases/latest | grep -o '"tag_name": *"[^"]*"'   # daisyUI
+curl -s https://api.github.com/repos/sass/dart-sass/releases/latest | grep -o '"tag_name": *"[^"]*"'    # SCSS
+curl -s 'https://go.dev/dl/?mode=json' | grep -o '"version": *"go[^"]*"' | head -1                     # go=latest
+```
+npm packages: `npm view <pkg> version`, except `typescript` with webpack: `npm view typescript@6 version` (TS 7 breaks ts-loader, `frontend.md` §5). HTMX: stay on major 2.x unless asked otherwise.

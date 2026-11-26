@@ -1,42 +1,42 @@
-# Auth esterna go-goth (`oauth=...`)
+# go-goth external auth (`oauth=...`)
 
-Si aggiunge sopra il login demo di `sessions.md` §4 (richiede `sessions=login`) e **richiede un DB**: tabelle `users (id, email)` e `identities (provider, subject, user_id)`, stessa sessione. Ogni provider ha due route: `GET /auth/{provider}` (manda al provider) e `GET /auth/{provider}/callback` (ritorno). Il login esterno chiama lo stesso `auth.Login` del login demo; la pagina `/login` mostra un pulsante per provider.
+It goes on top of the demo login in `sessions.md` §4 (requires `sessions=login`) and **requires a DB**: tables `users (id, email)` and `identities (provider, subject, user_id)`, same session. Each provider has two routes: `GET /auth/{provider}` (sends to the provider) and `GET /auth/{provider}/callback` (return). The external login calls the same `auth.Login` as the demo login; the `/login` page shows one button per provider.
 
-| `oauth=` | Libreria | Env |
+| `oauth=` | Library | Env |
 |---|---|---|
 | `google` | go-oidc (issuer `https://accounts.google.com`) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` |
-| `github` | x/oauth2 + API `/user`, `/user/emails` (GitHub non è OIDC) | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` |
+| `github` | x/oauth2 + API `/user`, `/user/emails` (GitHub is not OIDC) | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` |
 | `microsoft` | go-oidc (issuer `https://login.microsoftonline.com/<tenant>/v2.0`) | `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_TENANT` |
 | `auth0` | go-oidc (issuer `https://<domain>/`) | `AUTH0_CLIENT_ID`, `AUTH0_CLIENT_SECRET`, `AUTH0_DOMAIN` |
 | `keycloak` | go-oidc (issuer `https://<host>/realms/<realm>`) | `KEYCLOAK_CLIENT_ID`, `KEYCLOAK_CLIENT_SECRET`, `KEYCLOAK_ISSUER` |
-| `oidc` | go-oidc, issuer qualsiasi (Authentik, Zitadel, Dex…) | `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_ISSUER` |
+| `oidc` | go-oidc, any issuer (Authentik, Zitadel, Dex…) | `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_ISSUER` |
 | `supabase` | SDK `github.com/supabase-community/auth-go` (PKCE) | `SUPABASE_PROJECT_REF`, `SUPABASE_ANON_KEY`, `SUPABASE_PROVIDER` |
 | `clerk` | SDK `github.com/clerk/clerk-sdk-go/v2` + Clerk JS | `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` |
 
-Più `OAUTH_REDIRECT_BASE` (default `http://localhost:8080`): base dei callback da registrare presso il provider (`<base>/auth/<provider>/callback`).
+Plus `OAUTH_REDIRECT_BASE` (default `http://localhost:8080`): base of the callbacks to register with the provider (`<base>/auth/<provider>/callback`).
 
-`go get golang.org/x/oauth2 github.com/coreos/go-oidc/v3` (+ gli SDK di Supabase/Clerk se scelti). Al momento della generazione controlla con `go doc` che le API usate sotto esistano ancora.
+`go get golang.org/x/oauth2 github.com/coreos/go-oidc/v3` (+ the Supabase/Clerk SDKs if chosen). At generation time check with `go doc` that the APIs used below still exist.
 
-Sicurezza, già nel codice: `state` + PKCE (S256) in sessione, `nonce` per OIDC, ID token verificato da go-oidc. Un account esistente viene collegato per email **solo** se il provider dichiara l'email verificata; altrimenti il login esterno è rifiutato con un messaggio.
-Verificato: compilazione di tutto il codice, collegamento identità su SQLite, flusso `state`/PKCE di GitHub con `httptest`, preset standard + `oauth=github,google` su PostgreSQL in compose (redirect con `state`/PKCE/`nonce`, callback con `state` errato → 400, provider ignoto → 404). Non verificato end-to-end con credenziali reali; Clerk e Supabase solo compilati.
+Security, already in the code: `state` + PKCE (S256) in the session, `nonce` for OIDC, ID token verified by go-oidc. An existing account is linked by email **only** if the provider declares the email verified; otherwise the external login is refused with a message.
+Not tested end-to-end with real credentials; Clerk and Supabase have no smoke test (`scripts/smoke.sh` skips them).
 
-## Indice
-1. Tabelle
-2. auth.go: identità
-3. oauth.go: provider OAuth2/OIDC
-4. supabase.go, clerk.go
-5. Store SQL / Mongo
-6. Handler, route, views
+## Index
+1. Tables
+2. auth.go: identities
+3. oauth.go: OAuth2/OIDC providers
+4. Proprietary SDKs: supabase.go, clerk.go
+5. Stores: SQL / Mongo
+6. Handlers, routes, views
 7. Wiring in main, env
-8. Test
+8. Tests
 
 ---
 
-## 1. Tabelle
+## 1. Tables
 
-Nella migrazione iniziale. `users` contiene solo gli utenti arrivati da un provider esterno (il login demo non usa il DB).
+In the initial migration. `users` holds only the users who arrived from an external provider (the demo login doesn't use the DB).
 
-SQLite (verificato):
+SQLite:
 ```sql
 CREATE TABLE users (
     id INTEGER PRIMARY KEY,
@@ -51,13 +51,13 @@ CREATE TABLE identities (
     PRIMARY KEY (provider, subject)
 );
 ```
-PostgreSQL: `users.id BIGSERIAL PRIMARY KEY`, `created_at TIMESTAMPTZ ... DEFAULT now()`, `identities.user_id BIGINT`. MySQL/MariaDB: `users.id BIGINT AUTO_INCREMENT PRIMARY KEY`, `email VARCHAR(255)`, `provider VARCHAR(32)`, `subject VARCHAR(255)`, `user_id BIGINT`. DROP nel Down (prima `identities`).
+PostgreSQL: `users.id BIGSERIAL PRIMARY KEY`, `created_at TIMESTAMPTZ ... DEFAULT now()`, `identities.user_id BIGINT`. MySQL/MariaDB: `users.id BIGINT AUTO_INCREMENT PRIMARY KEY`, `email VARCHAR(255)`, `provider VARCHAR(32)`, `subject VARCHAR(255)`, `user_id BIGINT`. DROP in the Down (`identities` first).
 
 ---
 
-## 2. internal/auth/auth.go: identità
+## 2. internal/auth/auth.go: identities
 
-Allo struct `Auth` di `sessions.md` §4 aggiungi tre campi:
+Add three fields to the `Auth` struct of `sessions.md` §4:
 ```go
 type Auth struct {
 	email, password string
@@ -67,7 +67,7 @@ type Auth struct {
 	Providers       map[string]Provider
 }
 ```
-e, in `internal/auth/oauth.go` (inizio file):
+and, in `internal/auth/oauth.go` (top of file):
 ```go
 package auth
 
@@ -92,45 +92,45 @@ import (
 )
 
 var (
-	ErrOAuthState      = errors.New("stato OAuth non valido")
-	ErrUnverifiedEmail = errors.New("il provider non ha verificato l'email")
-	ErrUserNotFound    = errors.New("utente non trovato")
+	ErrOAuthState      = errors.New("invalid OAuth state")
+	ErrUnverifiedEmail = errors.New("the provider has not verified the email")
+	ErrUserNotFound    = errors.New("user not found")
 )
 
-// UserStore: utenti locali creati dal login esterno.
+// UserStore: local users created by the external login.
 type UserStore interface {
 	CreateUser(ctx context.Context, email string) (id string, err error)
-	UserByEmail(ctx context.Context, email string) (id string, err error) // ErrUserNotFound se manca
+	UserByEmail(ctx context.Context, email string) (id string, err error) // ErrUserNotFound if missing
 }
 
-// Identity è l'utente restituito da un provider esterno.
+// Identity is the user returned by an external provider.
 type Identity struct {
 	Provider, Subject, Email string
 	EmailVerified            bool
 }
 
-// Provider è un login esterno: Begin manda l'utente al provider, Finish legge l'identità al ritorno sul callback.
+// Provider is an external login: Begin sends the user to the provider, Finish reads the identity back on the callback.
 type Provider interface {
 	Begin(w http.ResponseWriter, r *http.Request)
 	Finish(r *http.Request) (Identity, error)
 }
 
-// IdentityStore collega (provider, subject) a un utente locale.
+// IdentityStore links (provider, subject) to a local user.
 type IdentityStore interface {
-	UserByIdentity(ctx context.Context, provider, subject string) (userID string, err error) // ErrUserNotFound se manca
+	UserByIdentity(ctx context.Context, provider, subject string) (userID string, err error) // ErrUserNotFound if missing
 	CreateIdentity(ctx context.Context, userID, provider, subject string) error
 }
 
-// WithOAuth abilita i login esterni.
+// WithOAuth enables the external logins.
 func (a *Auth) WithOAuth(users UserStore, ids IdentityStore, providers map[string]Provider) *Auth {
 	a.users, a.ids, a.Providers = users, ids, providers
 	return a
 }
 
-// ProviderNames: provider attivi, in ordine, per i pulsanti della pagina di login.
+// ProviderNames: active providers, sorted, for the login page buttons.
 func (a *Auth) ProviderNames() []string { return slices.Sorted(maps.Keys(a.Providers)) }
 
-// UserForIdentity trova o crea l'utente locale. Collega un account esistente per email solo se il provider l'ha verificata.
+// UserForIdentity finds or creates the local user. It links an existing account by email only if the provider verified it.
 func (a *Auth) UserForIdentity(ctx context.Context, id Identity) (string, error) {
 	uid, err := a.ids.UserByIdentity(ctx, id.Provider, id.Subject)
 	if !errors.Is(err, ErrUserNotFound) {
@@ -153,18 +153,18 @@ func (a *Auth) UserForIdentity(ctx context.Context, id Identity) (string, error)
 
 ---
 
-## 3. internal/auth/oauth.go: provider OAuth2/OIDC
+## 3. internal/auth/oauth.go: OAuth2/OIDC providers
 
-Segue il blocco di §2 nello stesso file. Genera solo i provider scelti: togli da `LoadProviders` le righe degli altri, e `newGitHub`/`githubProfile`/`getJSON` senza GitHub (e gli import che restano inutilizzati).
+It follows the §2 block in the same file. Generate only the chosen providers: remove the other providers' lines from `LoadProviders`, and `newGitHub`/`githubProfile`/`getJSON` without GitHub (and the imports left unused).
 ```go
-// oauthProvider copre OIDC (Google, Microsoft, Auth0, Keycloak, generico) e GitHub (OAuth2 + API).
+// oauthProvider covers OIDC (Google, Microsoft, Auth0, Keycloak, generic) and GitHub (OAuth2 + API).
 type oauthProvider struct {
 	name       string
 	sm         *scs.SessionManager
 	cfg        *oauth2.Config
-	verifier   *oidc.IDTokenVerifier                                       // nil per GitHub
-	profile    func(ctx context.Context, c *http.Client) (Identity, error) // solo GitHub
-	trustEmail bool                                                        // provider che non manda email_verified (Microsoft)
+	verifier   *oidc.IDTokenVerifier                                       // nil for GitHub
+	profile    func(ctx context.Context, c *http.Client) (Identity, error) // GitHub only
+	trustEmail bool                                                        // providers that don't send email_verified (Microsoft)
 }
 
 func (p *oauthProvider) Begin(w http.ResponseWriter, r *http.Request) {
@@ -215,7 +215,7 @@ func (p *oauthProvider) Finish(r *http.Request) (Identity, error) {
 }
 
 func newOIDC(ctx context.Context, sm *scs.SessionManager, name, env, issuer, base string) (*oauthProvider, error) {
-	op, err := oidc.NewProvider(ctx, issuer) // discovery: serve rete all'avvio
+	op, err := oidc.NewProvider(ctx, issuer) // discovery: needs network at startup
 	if err != nil {
 		return nil, err
 	}
@@ -281,7 +281,7 @@ func getJSON(ctx context.Context, c *http.Client, url string, v any) error {
 	return json.NewDecoder(res.Body).Decode(v)
 }
 
-// LoadProviders abilita i provider con <P>_CLIENT_ID impostato. Un provider OIDC irraggiungibile viene saltato, non blocca l'avvio.
+// LoadProviders enables the providers whose <P>_CLIENT_ID is set. An unreachable OIDC provider is skipped, it doesn't block startup.
 func LoadProviders(ctx context.Context, sm *scs.SessionManager, base string) map[string]Provider {
 	ps := map[string]Provider{}
 	if os.Getenv("GITHUB_CLIENT_ID") != "" {
@@ -299,17 +299,17 @@ func LoadProviders(ctx context.Context, sm *scs.SessionManager, base string) map
 		}
 		p, err := newOIDC(ctx, sm, o.name, o.env, o.issuer, base)
 		if err != nil {
-			slog.Error("oauth provider disabilitato", "provider", o.name, "err", err)
+			slog.Error("oauth provider disabled", "provider", o.name, "err", err)
 			continue
 		}
-		// shortcut: Microsoft non manda email_verified; ci si fida dell'email del tenant configurato. Multi-tenant ("common") richiede validazione issuer custom.
+		// shortcut: Microsoft doesn't send email_verified; the email of the configured tenant is trusted. Multi-tenant ("common") requires custom issuer validation.
 		p.trustEmail = o.name == "microsoft"
 		ps[o.name] = p
 	}
-	if p := newSupabase(sm, base); p != nil { // solo con supabase
+	if p := newSupabase(sm, base); p != nil { // only with supabase
 		ps["supabase"] = p
 	}
-	if p := newClerk(); p != nil { // solo con clerk
+	if p := newClerk(); p != nil { // only with clerk
 		ps["clerk"] = p
 	}
 	return ps
@@ -318,10 +318,10 @@ func LoadProviders(ctx context.Context, sm *scs.SessionManager, base string) map
 
 ---
 
-## 4. SDK proprietari
+## 4. Proprietary SDKs
 
 ### internal/auth/supabase.go (`oauth=supabase`)
-Supabase Auth fa da broker verso il provider social abilitato nel progetto Supabase (`SUPABASE_PROVIDER`, es. `github`). Il callback `<base>/auth/supabase/callback` va aggiunto ai Redirect URLs di Supabase.
+Supabase Auth acts as a broker to the social provider enabled in the Supabase project (`SUPABASE_PROVIDER`, e.g. `github`). The callback `<base>/auth/supabase/callback` must be added to Supabase's Redirect URLs.
 ```go
 package auth
 
@@ -348,7 +348,7 @@ func newSupabase(sm *scs.SessionManager, base string) *supabaseProvider {
 	}
 	return &supabaseProvider{
 		sm: sm, client: supabase.New(ref, key),
-		provider: types.Provider(os.Getenv("SUPABASE_PROVIDER")), // es. github, google
+		provider: types.Provider(os.Getenv("SUPABASE_PROVIDER")), // e.g. github, google
 		redirect: base + "/auth/supabase/callback",
 	}
 }
@@ -356,7 +356,7 @@ func newSupabase(sm *scs.SessionManager, base string) *supabaseProvider {
 func (p *supabaseProvider) Begin(w http.ResponseWriter, r *http.Request) {
 	res, err := p.client.Authorize(types.AuthorizeRequest{Provider: p.provider, RedirectTo: p.redirect, FlowType: types.FlowPKCE})
 	if err != nil {
-		http.Error(w, "provider non disponibile", http.StatusBadGateway)
+		http.Error(w, "provider unavailable", http.StatusBadGateway)
 		return
 	}
 	p.sm.Put(r.Context(), "oauth_verifier", res.Verifier)
@@ -364,7 +364,7 @@ func (p *supabaseProvider) Begin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *supabaseProvider) Finish(r *http.Request) (Identity, error) {
-	verifier := p.sm.PopString(r.Context(), "oauth_verifier") // il verifier PKCE in sessione lega il callback a questo browser
+	verifier := p.sm.PopString(r.Context(), "oauth_verifier") // the PKCE verifier in the session binds the callback to this browser
 	if verifier == "" || r.FormValue("code") == "" {
 		return Identity{}, ErrOAuthState
 	}
@@ -378,7 +378,7 @@ func (p *supabaseProvider) Finish(r *http.Request) (Identity, error) {
 ```
 
 ### internal/auth/clerk.go (`oauth=clerk`)
-Il login avviene nel componente Clerk JS (pagina servita da `Begin`); il callback verifica il cookie `__session` con l'SDK Go e legge l'email primaria. Aggiungi `http://localhost:8080` agli allowed origins dell'istanza Clerk.
+Sign-in happens in the Clerk JS component (page served by `Begin`); the callback verifies the `__session` cookie with the Go SDK and reads the primary email. Add `http://localhost:8080` to the Clerk instance's allowed origins.
 ```go
 package auth
 
@@ -402,14 +402,14 @@ func newClerk() *clerkProvider {
 		return nil
 	}
 	clerk.SetKey(sk)
-	// la publishable key è pk_test_|pk_live_ + base64("<frontend-api>$")
+	// the publishable key is pk_test_|pk_live_ + base64("<frontend-api>$")
 	enc := pk[strings.LastIndex(pk, "_")+1:]
 	host, _ := base64.RawStdEncoding.DecodeString(strings.TrimRight(enc, "="))
 	return &clerkProvider{publishableKey: pk, frontendAPI: strings.TrimSuffix(string(host), "$")}
 }
 
 var clerkPage = template.Must(template.New("clerk").Parse(`<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>Accedi</title></head>
+<html><head><meta charset="utf-8"><title>Sign in</title></head>
 <body><div id="sign-in"></div>
 <script async crossorigin="anonymous" data-clerk-publishable-key="{{.PK}}"
   src="https://{{.API}}/npm/@clerk/clerk-js@5/dist/clerk.browser.js"
@@ -445,14 +445,14 @@ func (p *clerkProvider) Finish(r *http.Request) (Identity, error) {
 	return id, nil
 }
 ```
-Clerk JS è caricato dal dominio Clerk: con una CSP va permesso `https://<frontend-api>`. La versione `@clerk/clerk-js@5` va ricontrollata alla generazione (`npm view @clerk/clerk-js version`).
+Clerk JS is loaded from the Clerk domain: with a CSP, `https://<frontend-api>` must be allowed. The `@clerk/clerk-js@5` version must be checked again at generation time (`npm view @clerk/clerk-js version`).
 
 ---
 
-## 5. Store
+## 5. Stores
 
-### SQL: internal/auth/sqlusers.go (verificato con SQLite e PostgreSQL)
-`SQLUsers` implementa `UserStore` e `IdentityStore` con `database/sql` diretto (anche con sqlc: sono 4 query fisse).
+### SQL: internal/auth/sqlusers.go
+`SQLUsers` implements `UserStore` and `IdentityStore` with plain `database/sql` (with sqlc too: they are 4 fixed queries).
 ```go
 package auth
 
@@ -501,7 +501,7 @@ func (s SQLUsers) CreateIdentity(ctx context.Context, userID, provider, subject 
 	return err
 }
 ```
-MySQL/MariaDB, niente RETURNING in `CreateUser`:
+MySQL/MariaDB, no RETURNING in `CreateUser`:
 ```go
 	res, err := s.DB.ExecContext(ctx, `INSERT INTO users (email) VALUES (?)`, email)
 	if err != nil {
@@ -512,7 +512,7 @@ MySQL/MariaDB, niente RETURNING in `CreateUser`:
 ```
 
 ### MongoDB: internal/auth/mongousers.go
-Collection `users` con indice unique su `email` e `identities` con indice unique su `{provider: 1, subject: 1}`, creati in `db.Connect` come gli altri indici (`database-nosql.md` §1).
+Collection `users` with a unique index on `email` and `identities` with a unique index on `{provider: 1, subject: 1}`, created in `db.Connect` like the other indexes (`database-nosql.md` §1).
 ```go
 package auth
 
@@ -565,9 +565,9 @@ func (s MongoUsers) CreateIdentity(ctx context.Context, userID, provider, subjec
 
 ---
 
-## 6. Handler, route, views
+## 6. Handlers, routes, views
 
-### Handler (stdlib)
+### Handlers (stdlib)
 ```go
 func (h *Handler) OAuthBegin(w http.ResponseWriter, r *http.Request) {
 	p, ok := h.auth.Providers[r.PathValue("provider")]
@@ -587,17 +587,17 @@ func (h *Handler) OAuthCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	ident, err := p.Finish(r)
 	if errors.Is(err, auth.ErrOAuthState) {
-		http.Error(w, "richiesta di login non valida", http.StatusBadRequest)
+		http.Error(w, "invalid login request", http.StatusBadRequest)
 		return
 	}
 	if err != nil {
 		slog.Warn("oauth", "provider", name, "err", err)
-		render(w, r, http.StatusBadGateway, views.AuthForm("Accedi", "/login", "", "accesso con "+name+" non riuscito", h.auth.ProviderNames()))
+		render(w, r, http.StatusBadGateway, views.AuthForm("Sign in", "/login", "", "sign-in with "+name+" failed", h.auth.ProviderNames()))
 		return
 	}
 	id, err := h.auth.UserForIdentity(r.Context(), ident)
 	if errors.Is(err, auth.ErrUnverifiedEmail) {
-		render(w, r, http.StatusUnprocessableEntity, views.AuthForm("Accedi", "/login", "", err.Error(), h.auth.ProviderNames()))
+		render(w, r, http.StatusUnprocessableEntity, views.AuthForm("Sign in", "/login", "", err.Error(), h.auth.ProviderNames()))
 		return
 	}
 	if err != nil {
@@ -608,32 +608,32 @@ func (h *Handler) OAuthCallback(w http.ResponseWriter, r *http.Request) {
 	h.loginAndRedirect(w, r, id)
 }
 ```
-In `loginForm` (`sessions.md` §4) passa i provider e mostra l'avviso "login non configurato" solo se non ci sono nemmeno provider esterni:
+In `loginForm` (`sessions.md` §4) pass the providers and show the "login not configured" notice only if there are no external providers either:
 ```go
 func (h *Handler) loginForm(w http.ResponseWriter, r *http.Request, status int, email, msg string) {
 	providers := h.auth.ProviderNames()
 	if msg == "" && !h.auth.Enabled() && len(providers) == 0 {
 		msg = auth.ErrLoginDisabled.Error()
 	}
-	render(w, r, status, views.AuthForm("Accedi", "/login", email, msg, providers))
+	render(w, r, status, views.AuthForm("Sign in", "/login", email, msg, providers))
 }
 ```
-`AuthForm` (`sessions.md` §4) mostra già un pulsante per provider.
+`AuthForm` (`sessions.md` §4) already shows one button per provider.
 
-### Route
+### Routes
 ```go
 	mux.HandleFunc("GET /auth/{provider}", h.OAuthBegin)
 	mux.HandleFunc("GET /auth/{provider}/callback", h.OAuthCallback)
 ```
-Sono GET: `CrossOriginProtection` le lascia passare. Il cookie di sessione scs è `SameSite=Lax`, quindi arriva anche sul redirect di ritorno dal provider.
+They are GETs: `CrossOriginProtection` lets them through. The scs session cookie is `SameSite=Lax`, so it also arrives on the redirect back from the provider.
 
 ---
 
 ## 7. Wiring in main, env
 
-Blocchi `[oauth]` del `main.go` unico (`templates.md` §3): `WithOAuth` dopo `auth.New(sm)` e le due route `/auth/{provider}`. Nessun provider configurato non è un errore: la pagina di login non mostra pulsanti.
+The `[oauth]` blocks of the single `main.go` (`templates.md` §3): `WithOAuth` after `auth.New(sm)` and the two `/auth/{provider}` routes. No configured provider is not an error: the login page shows no buttons.
 
-`.env.example`, solo i provider scelti:
+`.env.example`, chosen providers only:
 ```
 OAUTH_REDIRECT_BASE=http://localhost:8080
 GOOGLE_CLIENT_ID=
@@ -658,13 +658,13 @@ SUPABASE_PROVIDER=github
 CLERK_PUBLISHABLE_KEY=
 CLERK_SECRET_KEY=
 ```
-In compose le variabili arrivano ad `app` con l'`env_file` opzionale di `templates.md` §7. Il README spiega dove creare l'app OAuth di ogni provider e quale callback registrare.
+In compose the variables reach `app` through the optional `env_file` in `templates.md` §7. The README explains where to create each provider's OAuth app and which callback to register.
 
 ---
 
-## 8. Test
+## 8. Tests
 
-In `internal/auth/oauth_test.go` (package `auth`, verificato):
-- `UserForIdentity` con uno store finto in memoria (implementa `UserStore` e `IdentityStore`): email non verificata → `ErrUnverifiedEmail`; email verificata di un utente esistente → stesso ID (collegamento); seconda volta → trovato per identità; email nuova → utente creato.
-- Con GitHub (o un provider OAuth2 senza discovery): `Begin` dietro `sm.LoadAndSave` → 302 con `state` e `code_challenge_method=S256`; callback con `state` sbagliato o senza sessione → `ErrOAuthState` (400).
-- Provider OIDC: niente test unitario sulla discovery (serve rete); si vede nello smoke test.
+In `internal/auth/oauth_test.go` (package `auth`):
+- `UserForIdentity` with a fake in-memory store (implements `UserStore` and `IdentityStore`): unverified email → `ErrUnverifiedEmail`; verified email of an existing user → same ID (linking); second time → found by identity; new email → user created.
+- With GitHub (or an OAuth2 provider without discovery): `Begin` behind `sm.LoadAndSave` → 302 with `state` and `code_challenge_method=S256`; callback with a wrong `state` or without a session → `ErrOAuthState` (400).
+- OIDC providers: no unit test on discovery (needs network); it shows in the smoke test.
